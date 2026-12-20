@@ -16,6 +16,9 @@ Item {
     property var windowRef: null
 
     signal collapseRequested()
+    signal dragStarted(real sceneX, real sceneY)
+    signal dragMoved(real sceneX, real sceneY)
+    signal dragEnded()
 
     implicitHeight: 28
     implicitWidth: chromeRow.implicitWidth
@@ -356,21 +359,62 @@ Item {
                 }
             }
 
-            MouseArea {
+            Item {
                 anchors.fill: parent
-                acceptedButtons: Qt.LeftButton
-                cursorShape: chrome.detached ? Qt.SizeAllCursor : Qt.PointingHandCursor
+                anchors.topMargin: -6
+                anchors.bottomMargin: -4
+                anchors.leftMargin: -6
 
-                onPressed: mouse => {
-                    if (chrome.detached && chrome.windowRef && chrome.windowRef.startSystemMove) {
-                        // Invoked synchronously inside onPressed so Wayland gets a valid serial
-                        chrome.windowRef.startSystemMove();
-                    }
+                HoverHandler {
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                    acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
+                    cursorShape: chrome.detached
+                        ? (detachedDragHandler.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor)
+                        : Qt.PointingHandCursor
                 }
 
-                onClicked: {
-                    if (!chrome.detached) {
-                        chrome.collapseRequested();
+                TapHandler {
+                    enabled: !chrome.detached
+                    acceptedButtons: Qt.LeftButton
+                    acceptedDevices: PointerDevice.AllDevices
+                    acceptedPointerTypes: PointerDevice.AllPointerTypes
+                    gesturePolicy: TapHandler.ReleaseWithinBounds
+                    dragThreshold: 8
+                    grabPermissions: PointerHandler.CanTakeOverFromItems
+                        | PointerHandler.CanTakeOverFromHandlersOfSameType
+                        | PointerHandler.ApprovesTakeOverByAnything
+                    onTapped: chrome.collapseRequested()
+                }
+
+                // Unified Qt 6 DragHandler across Mouse, TouchPad, TouchScreen, and Wacom Stylus
+                DragHandler {
+                    id: detachedDragHandler
+                    enabled: chrome.detached
+                    target: null
+                    acceptedButtons: Qt.LeftButton
+                    acceptedDevices: PointerDevice.AllDevices
+                    acceptedPointerTypes: PointerDevice.AllPointerTypes
+                    dragThreshold: 6
+                    grabPermissions: PointerHandler.CanTakeOverFromItems
+                        | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+                        | PointerHandler.ApprovesTakeOverByAnything
+
+                    onActiveChanged: {
+                        if (!chrome.detached) {
+                            return;
+                        }
+                        if (active) {
+                            chrome.dragStarted(centroid.scenePosition.x, centroid.scenePosition.y);
+                        } else {
+                            chrome.dragEnded();
+                        }
+                    }
+
+                    onCentroidChanged: {
+                        if (!active || !chrome.detached) {
+                            return;
+                        }
+                        chrome.dragMoved(centroid.scenePosition.x, centroid.scenePosition.y);
                     }
                 }
             }
@@ -379,6 +423,7 @@ Item {
         // Action buttons (suppressed in Settings hosted mode so tile hover controls manage lifecycle)
         RowLayout {
             id: actionRow
+            z: 10
             visible: !chrome.hostedInSettings
             spacing: 4
 
@@ -438,12 +483,16 @@ Item {
         implicitWidth: badgeText.length > 0 ? 32 : 24
         implicitHeight: 24
         radius: 12
-        color: btnArea.containsMouse ? Theme.accentSurface(hoverColor, 0.24) : Theme.tileOffBg
+        scale: btnTap.pressed ? 0.92 : 1.0
+        color: btnHover.hovered ? Theme.accentSurface(hoverColor, 0.24) : Theme.tileOffBg
         border.width: 1
-        border.color: btnArea.containsMouse ? Theme.accentSurface(hoverColor, 0.55) : Theme.borderHairline
+        border.color: btnHover.hovered ? Theme.accentSurface(hoverColor, 0.55) : Theme.borderHairline
 
         Behavior on color {
             ColorAnimation { duration: Theme.animFast }
+        }
+        Behavior on scale {
+            NumberAnimation { duration: Theme.scaledDuration(90); easing.type: Easing.OutCubic }
         }
 
         Row {
@@ -453,7 +502,7 @@ Item {
             IconGlyph {
                 anchors.verticalCenter: parent.verticalCenter
                 glyph: btn.glyph
-                color: btnArea.containsMouse ? btn.hoverColor : Theme.textMuted
+                color: btnHover.hovered ? btn.hoverColor : Theme.textMuted
                 size: Theme.fontXs
             }
 
@@ -461,7 +510,7 @@ Item {
                 visible: btn.badgeText.length > 0
                 anchors.verticalCenter: parent.verticalCenter
                 text: btn.badgeText
-                color: btnArea.containsMouse ? btn.hoverColor : Theme.textMuted
+                color: btnHover.hovered ? btn.hoverColor : Theme.textMuted
                 font.family: Theme.fontFamily
                 font.pixelSize: 9
                 font.weight: Font.Bold
@@ -469,12 +518,21 @@ Item {
             }
         }
 
-        MouseArea {
-            id: btnArea
-            anchors.fill: parent
-            hoverEnabled: true
+        HoverHandler {
+            id: btnHover
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+            acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
             cursorShape: Qt.PointingHandCursor
-            onClicked: btn.triggered()
+        }
+
+        TapHandler {
+            id: btnTap
+            acceptedButtons: Qt.LeftButton
+            acceptedDevices: PointerDevice.AllDevices
+            acceptedPointerTypes: PointerDevice.AllPointerTypes
+            gesturePolicy: TapHandler.ReleaseWithinBounds
+            grabPermissions: PointerHandler.CanTakeOverFromAnything
+            onTapped: btn.triggered()
         }
     }
 }

@@ -397,6 +397,8 @@ Item {
                     // Quick tap cycles quote while vertical drag / wheel scrolls overflowing quotes cleanly
                     TapHandler {
                         acceptedButtons: Qt.LeftButton
+                        acceptedDevices: PointerDevice.AllDevices
+                        acceptedPointerTypes: PointerDevice.AllPointerTypes
                         gesturePolicy: TapHandler.ReleaseWithinBounds
                         onTapped: {
                             spinAnim.restart();

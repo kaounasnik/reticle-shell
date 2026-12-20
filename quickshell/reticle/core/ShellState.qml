@@ -34,11 +34,14 @@ Singleton {
     property string wallpaperSourceDir: ""
     property bool wallpapersScanning: false
 
-    // Detached island IDs (drives Variants without recreating FloatingWindows on mode toggle)
+    // Detached island IDs (drives detached overlay cards without recreating on mode toggle)
     property var detachedIds: []
 
     // Lookup map: { "<id>": "extended" | "expanded" }
     property var detachedMap: ({})
+
+    // Session screen coordinates for detached floating islands: { "<id>": { x: <real>, y: <real> } }
+    property var detachedPositions: ({})
 
     // Transient hosted islands mounted inside Reticle Settings → Islands → Home (never persisted, never docked)
     property var hostedIds: []
@@ -523,6 +526,30 @@ Singleton {
         return detachedMap[id] || "expanded";
     }
 
+    function detachedPosition(id) {
+        const entry = detachedPositions[id];
+        if (entry && typeof entry.x === "number" && typeof entry.y === "number"
+                && isFinite(entry.x) && isFinite(entry.y)) {
+            return entry;
+        }
+        return null;
+    }
+
+    function setDetachedPosition(id, posX, posY) {
+        if (!id || !isFinite(posX) || !isFinite(posY)) {
+            return;
+        }
+        const rx = Math.round(posX);
+        const ry = Math.round(posY);
+        const prev = detachedPositions[id];
+        if (prev && prev.x === rx && prev.y === ry) {
+            return;
+        }
+        const next = Object.assign({}, detachedPositions);
+        next[id] = { x: rx, y: ry };
+        detachedPositions = next;
+    }
+
     function normalizeDetachMode(id, mode) {
         const candidate = (mode === "extended" || mode === "expanded") ? mode : "expanded";
         if (IslandRegistry.supportsStage(id, candidate)) {
@@ -726,6 +753,7 @@ Singleton {
         dockedIds = [];
         detachedIds = [];
         detachedMap = ({});
+        detachedPositions = ({});
         persistState();
     }
 
@@ -763,6 +791,7 @@ Singleton {
         if (count > 0) {
             detachedIds = [];
             detachedMap = ({});
+            detachedPositions = ({});
         }
         return count;
     }

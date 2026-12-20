@@ -137,7 +137,7 @@ Item {
     readonly property bool isCustomScale: canScale && Math.abs(effectiveScale - 1.0) >= 0.005
 
     property bool hoveredAny: cardHover.hovered
-        || (editMode && (toolbarHover.hovered || bridgeHover.hovered || resizeHandleHover.hovered || resizeArea.containsMouse))
+        || (editMode && (toolbarHover.hovered || bridgeHover.hovered || resizeHandleHover.hovered || resizeHover.hovered))
 
     implicitWidth: visualPillW
     implicitHeight: visualPillH
@@ -272,11 +272,15 @@ Item {
     // Non-stealing hover & press observers
     HoverHandler {
         id: cardHover
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+        acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
     }
 
     TapHandler {
         acceptedButtons: Qt.LeftButton
-        gesturePolicy: TapHandler.ReleaseWithinBounds
+        acceptedDevices: PointerDevice.AllDevices
+        acceptedPointerTypes: PointerDevice.AllPointerTypes
+        gesturePolicy: TapHandler.DragThreshold
         onPressedChanged: {
             if (pressed) {
                 card.activated(card.itemUid);
@@ -294,13 +298,13 @@ Item {
         color: {
             if (card.isToggle) {
                 if (card.toggleActive) {
-                    return actionDragArea.pressed
+                    return actionTap.pressed
                         ? Qt.darker(Theme.toggleActiveBlue, 1.08)
-                        : (actionDragArea.containsMouse ? Qt.lighter(Theme.toggleActiveBlue, 1.06) : Theme.toggleActiveBlue);
+                        : (actionHover.hovered ? Qt.lighter(Theme.toggleActiveBlue, 1.06) : Theme.toggleActiveBlue);
                 }
-                return actionDragArea.pressed
+                return actionTap.pressed
                     ? Qt.rgba(1, 1, 1, 0.14)
-                    : (actionDragArea.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : "#000000");
+                    : (actionHover.hovered ? Qt.rgba(1, 1, 1, 0.16) : "#000000");
             }
             return Theme.bgPill;
         }
@@ -325,50 +329,38 @@ Item {
             ColorAnimation { duration: Theme.scaledDuration(140); easing.type: Easing.OutCubic }
         }
 
-        // Background frame drag area for extended/expanded cards (editMode only; lets internal widgets win)
-        MouseArea {
-            id: frameDragArea
-            visible: card.editMode && card.hasComponent && card.resolvedStage !== "minimal"
-            enabled: !card.resizing
-            anchors.fill: parent
-            z: 0
-            acceptedButtons: Qt.LeftButton
+        // Background frame drag handlers for extended/expanded cards (editMode only; lets internal widgets win)
+        HoverHandler {
+            enabled: card.editMode && card.hasComponent && card.resolvedStage !== "minimal" && !card.resizing
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+            acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
             cursorShape: card.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-            preventStealing: card.dragging
+        }
 
-            property real startCanvasX: 0
-            property real startCanvasY: 0
+        DragHandler {
+            id: frameDrag
+            enabled: card.editMode && card.hasComponent && card.resolvedStage !== "minimal" && !card.resizing
+            target: null
+            acceptedButtons: Qt.LeftButton
+            acceptedDevices: PointerDevice.AllDevices
+            acceptedPointerTypes: PointerDevice.AllPointerTypes
+            dragThreshold: 5
+            grabPermissions: PointerHandler.CanTakeOverFromItems
+                | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+                | PointerHandler.ApprovesCancellation
+
             property real originCardX: 0
             property real originCardY: 0
 
-            onPressed: mouse => {
-                card.activated(card.itemUid);
-                if (!card.canvasRef) return;
-                const pt = frameDragArea.mapToItem(card.canvasRef, mouse.x, mouse.y);
-                startCanvasX = pt.x;
-                startCanvasY = pt.y;
-                originCardX = card.x;
-                originCardY = card.y;
-            }
-
-            onPositionChanged: mouse => {
-                if (!(mouse.buttons & Qt.LeftButton) || !card.canvasRef) return;
-                const pt = frameDragArea.mapToItem(card.canvasRef, mouse.x, mouse.y);
-                const dx = pt.x - startCanvasX;
-                const dy = pt.y - startCanvasY;
-                if (!card.dragging && (Math.abs(dx) >= 5 || Math.abs(dy) >= 5)) {
+            onActiveChanged: {
+                if (active) {
+                    card.activated(card.itemUid);
+                    if (!card.canvasRef) return;
+                    originCardX = card.x;
+                    originCardY = card.y;
                     card.dragging = true;
                     card.dragStarted(card.itemUid);
-                }
-                if (card.dragging) {
-                    const nx = Math.max(12, Math.round(originCardX + dx));
-                    const ny = Math.max(12, Math.round(originCardY + dy));
-                    card.moved(card.itemUid, nx, ny, false);
-                }
-            }
-
-            onReleased: {
-                if (card.dragging) {
+                } else if (card.dragging) {
                     card.dragging = false;
                     const snapX = Math.max(12, Math.round(card.x / 8) * 8);
                     const snapY = Math.max(12, Math.round(card.y / 8) * 8);
@@ -377,11 +369,13 @@ Item {
                 }
             }
 
-            onCanceled: {
-                if (card.dragging) {
-                    card.dragging = false;
-                    card.dragEnded(card.itemUid);
-                }
+            onCentroidChanged: {
+                if (!active || !card.dragging || !card.canvasRef) return;
+                const dx = centroid.scenePosition.x - centroid.scenePressPosition.x;
+                const dy = centroid.scenePosition.y - centroid.scenePressPosition.y;
+                const nx = Math.max(12, Math.round(originCardX + dx));
+                const ny = Math.max(12, Math.round(originCardY + dy));
+                card.moved(card.itemUid, nx, ny, false);
             }
         }
 
@@ -489,66 +483,74 @@ Item {
             }
         }
 
-        // Unified Drag-or-Click surface for Minimal pills & Action/Toggle pills
-        MouseArea {
-            id: actionDragArea
+        // Unified Drag-or-Tap surface for Minimal pills & Action/Toggle pills
+        Item {
+            id: actionSurface
             visible: card.isActionOrToggle || card.resolvedStage === "minimal"
             anchors.fill: parent
             z: 5
-            hoverEnabled: true
-            acceptedButtons: Qt.LeftButton
-            cursorShape: (card.editMode && card.dragging) ? Qt.ClosedHandCursor : Qt.PointingHandCursor
-            preventStealing: card.editMode && card.dragging
 
-            property real startCanvasX: 0
-            property real startCanvasY: 0
-            property real originCardX: 0
-            property real originCardY: 0
-
-            onPressed: mouse => {
-                card.activated(card.itemUid);
-                if (!card.editMode || !card.canvasRef) return;
-                const pt = actionDragArea.mapToItem(card.canvasRef, mouse.x, mouse.y);
-                startCanvasX = pt.x;
-                startCanvasY = pt.y;
-                originCardX = card.x;
-                originCardY = card.y;
+            HoverHandler {
+                id: actionHover
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
+                cursorShape: (card.editMode && card.dragging) ? Qt.ClosedHandCursor : Qt.PointingHandCursor
             }
 
-            onPositionChanged: mouse => {
-                if (!card.editMode || !(mouse.buttons & Qt.LeftButton) || !card.canvasRef) return;
-                const pt = actionDragArea.mapToItem(card.canvasRef, mouse.x, mouse.y);
-                const dx = pt.x - startCanvasX;
-                const dy = pt.y - startCanvasY;
-                if (!card.dragging && (Math.abs(dx) >= 6 || Math.abs(dy) >= 6)) {
-                    card.dragging = true;
-                    card.dragStarted(card.itemUid);
+            TapHandler {
+                id: actionTap
+                acceptedButtons: Qt.LeftButton
+                acceptedDevices: PointerDevice.AllDevices
+                acceptedPointerTypes: PointerDevice.AllPointerTypes
+                gesturePolicy: TapHandler.DragThreshold
+                dragThreshold: 6
+                onTapped: {
+                    card.activated(card.itemUid);
+                    if (!card.dragging) {
+                        card.triggerActionOrToggle();
+                    }
                 }
-                if (card.dragging) {
+            }
+
+            DragHandler {
+                id: actionDrag
+                enabled: card.editMode && card.canvasRef !== null
+                target: null
+                acceptedButtons: Qt.LeftButton
+                acceptedDevices: PointerDevice.AllDevices
+                acceptedPointerTypes: PointerDevice.AllPointerTypes
+                dragThreshold: 6
+                grabPermissions: PointerHandler.CanTakeOverFromItems
+                    | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+                    | PointerHandler.ApprovesCancellation
+
+                property real originCardX: 0
+                property real originCardY: 0
+
+                onActiveChanged: {
+                    if (active) {
+                        card.activated(card.itemUid);
+                        if (!card.canvasRef) return;
+                        originCardX = card.x;
+                        originCardY = card.y;
+                        card.dragging = true;
+                        card.dragStarted(card.itemUid);
+                    } else if (card.dragging) {
+                        card.dragging = false;
+                        const snapX = Math.max(12, Math.round(card.x / 8) * 8);
+                        const snapY = Math.max(12, Math.round(card.y / 8) * 8);
+                        card.moved(card.itemUid, snapX, snapY, true);
+                        card.dragEnded(card.itemUid);
+                    }
+                }
+
+                onCentroidChanged: {
+                    if (!active || !card.dragging || !card.canvasRef) return;
+                    const dx = centroid.scenePosition.x - centroid.scenePressPosition.x;
+                    const dy = centroid.scenePosition.y - centroid.scenePressPosition.y;
                     const nx = Math.max(12, Math.round(originCardX + dx));
                     const ny = Math.max(12, Math.round(originCardY + dy));
                     card.moved(card.itemUid, nx, ny, false);
-                }
-            }
-
-            onReleased: mouse => {
-                if (card.editMode && card.dragging) {
-                    card.dragging = false;
-                    const snapX = Math.max(12, Math.round(card.x / 8) * 8);
-                    const snapY = Math.max(12, Math.round(card.y / 8) * 8);
-                    card.moved(card.itemUid, snapX, snapY, true);
-                    card.dragEnded(card.itemUid);
-                    return;
-                }
-                if (mouse.x >= -4 && mouse.x <= width + 4 && mouse.y >= -4 && mouse.y <= height + 4) {
-                    card.triggerActionOrToggle();
-                }
-            }
-
-            onCanceled: {
-                if (card.dragging) {
-                    card.dragging = false;
-                    card.dragEnded(card.itemUid);
                 }
             }
         }
@@ -566,6 +568,8 @@ Item {
         HoverHandler {
             id: bridgeHover
             enabled: card.editMode
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+            acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
         }
     }
 
@@ -599,6 +603,8 @@ Item {
         HoverHandler {
             id: toolbarHover
             enabled: card.editMode
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+            acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
         }
 
         RowLayout {
@@ -628,7 +634,7 @@ Item {
                                 width: 2
                                 height: 2
                                 radius: 1
-                                color: gripDragArea.containsMouse || card.dragging
+                                color: gripHover.hovered || card.dragging
                                     ? "#FFFFFF"
                                     : Qt.rgba(1, 1, 1, 0.48)
                             }
@@ -646,41 +652,36 @@ Item {
                     }
                 }
 
-                MouseArea {
-                    id: gripDragArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    acceptedButtons: Qt.LeftButton
+                HoverHandler {
+                    id: gripHover
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                    acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
                     cursorShape: card.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-                    preventStealing: true
+                }
 
-                    property real startCanvasX: 0
-                    property real startCanvasY: 0
+                DragHandler {
+                    id: gripDrag
+                    target: null
+                    acceptedButtons: Qt.LeftButton
+                    acceptedDevices: PointerDevice.AllDevices
+                    acceptedPointerTypes: PointerDevice.AllPointerTypes
+                    dragThreshold: 2
+                    grabPermissions: PointerHandler.CanTakeOverFromItems
+                        | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+                        | PointerHandler.ApprovesCancellation
+
                     property real originCardX: 0
                     property real originCardY: 0
 
-                    onPressed: mouse => {
-                        card.activated(card.itemUid);
-                        if (!card.canvasRef) return;
-                        const pt = gripDragArea.mapToItem(card.canvasRef, mouse.x, mouse.y);
-                        startCanvasX = pt.x;
-                        startCanvasY = pt.y;
-                        originCardX = card.x;
-                        originCardY = card.y;
-                        card.dragging = true;
-                        card.dragStarted(card.itemUid);
-                    }
-
-                    onPositionChanged: mouse => {
-                        if (!card.dragging || !card.canvasRef) return;
-                        const pt = gripDragArea.mapToItem(card.canvasRef, mouse.x, mouse.y);
-                        const nx = Math.max(12, Math.round(originCardX + (pt.x - startCanvasX)));
-                        const ny = Math.max(12, Math.round(originCardY + (pt.y - startCanvasY)));
-                        card.moved(card.itemUid, nx, ny, false);
-                    }
-
-                    onReleased: {
-                        if (card.dragging) {
+                    onActiveChanged: {
+                        if (active) {
+                            card.activated(card.itemUid);
+                            if (!card.canvasRef) return;
+                            originCardX = card.x;
+                            originCardY = card.y;
+                            card.dragging = true;
+                            card.dragStarted(card.itemUid);
+                        } else if (card.dragging) {
                             card.dragging = false;
                             const snapX = Math.max(12, Math.round(card.x / 8) * 8);
                             const snapY = Math.max(12, Math.round(card.y / 8) * 8);
@@ -689,11 +690,13 @@ Item {
                         }
                     }
 
-                    onCanceled: {
-                        if (card.dragging) {
-                            card.dragging = false;
-                            card.dragEnded(card.itemUid);
-                        }
+                    onCentroidChanged: {
+                        if (!active || !card.dragging || !card.canvasRef) return;
+                        const dx = centroid.scenePosition.x - centroid.scenePressPosition.x;
+                        const dy = centroid.scenePosition.y - centroid.scenePressPosition.y;
+                        const nx = Math.max(12, Math.round(originCardX + dx));
+                        const ny = Math.max(12, Math.round(originCardY + dy));
+                        card.moved(card.itemUid, nx, ny, false);
                     }
                 }
             }
@@ -857,14 +860,14 @@ Item {
         z: 22
         color: card.resizing
             ? Theme.toggleActiveBlue
-            : (resizeArea.containsMouse
+            : (resizeHover.hovered
                 ? Qt.rgba(44 / 255.0, 44 / 255.0, 50 / 255.0, 0.96)
                 : Qt.rgba(28 / 255.0, 28 / 255.0, 32 / 255.0, 0.92))
         border.width: 1
         border.color: card.resizing
             ? Qt.rgba(1, 1, 1, 0.34)
-            : (resizeArea.containsMouse ? Qt.rgba(1, 1, 1, 0.32) : Qt.rgba(1, 1, 1, 0.22))
-        scale: card.resizing ? 1.06 : (resizeArea.containsMouse ? 1.08 : 1.0)
+            : (resizeHover.hovered ? Qt.rgba(1, 1, 1, 0.32) : Qt.rgba(1, 1, 1, 0.22))
+        scale: card.resizing ? 1.06 : (resizeHover.hovered ? 1.08 : 1.0)
         antialiasing: true
 
         Behavior on opacity {
@@ -889,7 +892,7 @@ Item {
             antialiasing: true
 
             ShapePath {
-                strokeColor: (card.resizing || resizeArea.containsMouse) ? "#FFFFFF" : "#F5F5F7"
+                strokeColor: (card.resizing || resizeHover.hovered) ? "#FFFFFF" : "#F5F5F7"
                 strokeWidth: 1.65
                 fillColor: "transparent"
                 capStyle: ShapePath.RoundCap
@@ -915,74 +918,79 @@ Item {
         HoverHandler {
             id: resizeHandleHover
             enabled: card.editMode && card.canScale
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+            acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
         }
 
-        MouseArea {
-            id: resizeArea
+        Item {
             anchors.fill: parent
             anchors.margins: -3
-            enabled: card.editMode && card.canScale
-            hoverEnabled: true
-            acceptedButtons: Qt.LeftButton
-            cursorShape: Qt.SizeFDiagCursor
-            preventStealing: true
 
-            property real startCanvasX: 0
-            property real startCanvasY: 0
-            property real startScale: 1.0
-            property real baseW: 260
-            property real baseH: 110
-
-            onPressed: mouse => {
-                card.activated(card.itemUid);
-                if (!card.canvasRef) return;
-                const pt = resizeArea.mapToItem(card.canvasRef, mouse.x, mouse.y);
-                startCanvasX = pt.x;
-                startCanvasY = pt.y;
-                startScale = card.effectiveScale;
-                baseW = Math.max(1, card.pillW);
-                baseH = Math.max(1, card.pillH);
+            HoverHandler {
+                id: resizeHover
+                enabled: card.editMode && card.canScale
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
+                cursorShape: Qt.SizeFDiagCursor
             }
 
-            onPositionChanged: mouse => {
-                if (!(mouse.buttons & Qt.LeftButton) || !card.canvasRef) return;
-                const pt = resizeArea.mapToItem(card.canvasRef, mouse.x, mouse.y);
-                const dx = pt.x - startCanvasX;
-                const dy = pt.y - startCanvasY;
-                if (!card.resizing && (Math.abs(dx) >= 2 || Math.abs(dy) >= 2)) {
-                    card.liveScale = startScale;
-                    card.resizing = true;
-                    card.resizeStarted(card.itemUid);
+            TapHandler {
+                enabled: card.editMode && card.canScale
+                acceptedButtons: Qt.LeftButton
+                acceptedDevices: PointerDevice.AllDevices
+                acceptedPointerTypes: PointerDevice.AllPointerTypes
+                gesturePolicy: TapHandler.DragThreshold
+                onDoubleTapped: {
+                    if (card.resizing) {
+                        card.resizing = false;
+                        card.resizeEnded(card.itemUid);
+                    }
+                    card.activated(card.itemUid);
+                    card.scaleChangeRequested(card.itemUid, 1.0);
                 }
-                if (card.resizing) {
+            }
+
+            DragHandler {
+                id: resizeDrag
+                enabled: card.editMode && card.canScale
+                target: null
+                acceptedButtons: Qt.LeftButton
+                acceptedDevices: PointerDevice.AllDevices
+                acceptedPointerTypes: PointerDevice.AllPointerTypes
+                dragThreshold: 2
+                grabPermissions: PointerHandler.CanTakeOverFromItems
+                    | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+                    | PointerHandler.ApprovesCancellation
+
+                property real startScale: 1.0
+                property real baseW: 260
+                property real baseH: 110
+
+                onActiveChanged: {
+                    if (active) {
+                        card.activated(card.itemUid);
+                        if (!card.canvasRef) return;
+                        startScale = card.effectiveScale;
+                        baseW = Math.max(1, card.pillW);
+                        baseH = Math.max(1, card.pillH);
+                        card.liveScale = startScale;
+                        card.resizing = true;
+                        card.resizeStarted(card.itemUid);
+                    } else if (card.resizing) {
+                        const finalScale = card.effectiveScale;
+                        card.resizeEnded(card.itemUid);
+                        card.scaleChangeRequested(card.itemUid, finalScale);
+                        card.resizing = false;
+                    }
+                }
+
+                onCentroidChanged: {
+                    if (!active || !card.resizing || !card.canvasRef) return;
+                    const dx = centroid.scenePosition.x - centroid.scenePressPosition.x;
+                    const dy = centroid.scenePosition.y - centroid.scenePressPosition.y;
                     const denom = Math.max(1, baseW * baseW + baseH * baseH);
                     const deltaScale = (dx * baseW + dy * baseH) / denom;
                     card.liveScale = HomeProfilesService.normalizeScale(startScale + deltaScale, card.resolvedStage);
-                }
-            }
-
-            onReleased: {
-                if (card.resizing) {
-                    const finalScale = card.effectiveScale;
-                    card.resizeEnded(card.itemUid);
-                    card.scaleChangeRequested(card.itemUid, finalScale);
-                    card.resizing = false;
-                }
-            }
-
-            onDoubleClicked: {
-                if (card.resizing) {
-                    card.resizing = false;
-                    card.resizeEnded(card.itemUid);
-                }
-                card.activated(card.itemUid);
-                card.scaleChangeRequested(card.itemUid, 1.0);
-            }
-
-            onCanceled: {
-                if (card.resizing) {
-                    card.resizing = false;
-                    card.resizeEnded(card.itemUid);
                 }
             }
         }

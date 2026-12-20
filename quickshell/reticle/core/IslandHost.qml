@@ -186,6 +186,7 @@ Scope {
             readonly property real visibleStripWidth: hasDockedIslands ? Math.min(stripNaturalWidth, maxStripWidth) : 0
             readonly property bool stripOverflows: hasDockedIslands && stripNaturalWidth > maxStripWidth + 0.5
             readonly property real maxStripScrollX: Math.max(0, stripNaturalWidth - visibleStripWidth)
+            readonly property real stripScrollX: islandStripFlickable.contentX
             readonly property real targetCapsuleWidth: Math.min(
                 maxCapsuleWidth,
                 Math.ceil(chromeLeftWidth + visibleStripWidth + traySectionWidth)
@@ -315,8 +316,37 @@ Scope {
             property bool initialized: false
             property bool fullscreenHotOverlay: false
             property bool verticalSwipeSuppressed: false
+            property bool tapConsumedByIsland: false
             readonly property bool hidingAnimRunning: !shouldShowHost
                 && (revealAnim.running || revealProgress > 0.001)
+
+            function markIslandTapConsumed() {
+                tapConsumedByIsland = true;
+                Qt.callLater(() => { hostWindow.tapConsumedByIsland = false; });
+            }
+
+            function pointHitsCapsuleChild(pt) {
+                if (!pt) {
+                    return false;
+                }
+                const wsPt = capsuleBgHitSurface.mapToItem(workspaceDots, pt.x, pt.y);
+                if (workspaceDots.visible && workspaceDots.contains(wsPt)) {
+                    return true;
+                }
+                if (islandStripContainer.visible) {
+                    const stripPt = capsuleBgHitSurface.mapToItem(islandStripContainer, pt.x, pt.y);
+                    if (islandStripContainer.contains(stripPt)) {
+                        return true;
+                    }
+                }
+                if (trayStrip.visible) {
+                    const trayPt = capsuleBgHitSurface.mapToItem(trayStrip, pt.x, pt.y);
+                    if (trayStrip.contains(trayPt)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
 
             function suppressVerticalSwipe() {
                 verticalSwipeSuppressed = true;
@@ -337,10 +367,10 @@ Scope {
                 }
                 const dx = handler.centroid.scenePosition.x - handler.centroid.scenePressPosition.x;
                 const dy = handler.centroid.scenePosition.y - handler.centroid.scenePressPosition.y;
-                if (dy > 10 && Math.abs(dy) > Math.abs(dx)) {
+                if (dy > 14 && Math.abs(dy) > 1.4 * Math.abs(dx)) {
                     hostWindow.suppressVerticalSwipe();
                 }
-                if (dy > 40 && Math.abs(dy) > 1.35 * Math.abs(dx)) {
+                if (dy > 40 && Math.abs(dy) > 1.4 * Math.abs(dx)) {
                     const isTouch = handler.centroid.device
                         && handler.centroid.device.type === PointerDevice.TouchScreen;
                     handler.triggeredThisDrag = true;
@@ -1060,9 +1090,10 @@ Scope {
                         target: null
                         enabled: ShellState.reorderingId === ""
                         acceptedDevices: PointerDevice.AllDevices
+                        acceptedPointerTypes: PointerDevice.AllPointerTypes
                         xAxis.enabled: false
                         yAxis.enabled: true
-                        dragThreshold: 10
+                        dragThreshold: 14
 
                         property bool triggeredThisDrag: false
 
@@ -1108,28 +1139,6 @@ Scope {
                         acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
                     }
 
-                    // Downward pull (> 40px pointer only; touch suppresses island flashes while touch daemon owns edge actions)
-                    DragHandler {
-                        id: pullDownHandler
-                        target: null
-                        enabled: ShellState.reorderingId === ""
-                        acceptedDevices: PointerDevice.AllDevices
-                        xAxis.enabled: false
-                        yAxis.enabled: true
-                        dragThreshold: 10
-
-                        property bool triggeredThisDrag: false
-
-                        onActiveChanged: {
-                            if (!active) {
-                                triggeredThisDrag = false;
-                                swipeSuppressResetTimer.restart();
-                            }
-                        }
-
-                        onCentroidChanged: hostWindow.handleTopPullCentroid(pullDownHandler)
-                    }
-
                     Behavior on width {
                         NumberAnimation {
                             duration: Theme.scaledDuration(200)
@@ -1140,26 +1149,67 @@ Scope {
                     onXChanged: hostMask.changed()
                     onWidthChanged: hostMask.changed()
 
-                    // Stationary tap/click on empty capsule background opens/closes Control Center
-                    TapHandler {
-                        id: capsuleBgTap
-                        acceptedButtons: Qt.LeftButton
-                        acceptedDevices: PointerDevice.AllDevices
-                        gesturePolicy: TapHandler.ReleaseWithinBounds
-                        onTapped: eventPoint => {
-                            const isTouch = eventPoint.device && eventPoint.device.type === PointerDevice.TouchScreen;
-                            const dist = Math.hypot(
-                                eventPoint.position.x - eventPoint.pressPosition.x,
-                                eventPoint.position.y - eventPoint.pressPosition.y
-                            );
-                            if (dist <= 10
-                                && !hostWindow.isFullscreen
-                                && ShellState.reorderingId === ""
-                                && (!isTouch || !TabletService.gestureActive)
-                                && !hostWindow.verticalSwipeSuppressed
-                                && !pullDownHandler.active
-                                && !topGapPullHandler.active) {
-                                ShellState.toggleControlCenter();
+                    // Dedicated background sibling strictly behind interactive children so island taps never fall through to Control Center
+                    Item {
+                        id: capsuleBgHitSurface
+                        anchors.fill: parent
+                        z: -1
+
+                        // Downward pull (> 40px pointer only; touch suppresses island flashes while touch daemon owns edge actions)
+                        DragHandler {
+                            id: pullDownHandler
+                            target: null
+                            enabled: ShellState.reorderingId === ""
+                            acceptedButtons: Qt.LeftButton
+                            acceptedDevices: PointerDevice.AllDevices
+                            acceptedPointerTypes: PointerDevice.AllPointerTypes
+                            xAxis.enabled: false
+                            yAxis.enabled: true
+                            dragThreshold: 16
+                            grabPermissions: PointerHandler.CanTakeOverFromItems
+                                | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+                                | PointerHandler.ApprovesTakeOverByAnything
+
+                            property bool triggeredThisDrag: false
+
+                            onActiveChanged: {
+                                if (!active) {
+                                    triggeredThisDrag = false;
+                                    swipeSuppressResetTimer.restart();
+                                }
+                            }
+
+                            onCentroidChanged: hostWindow.handleTopPullCentroid(pullDownHandler)
+                        }
+
+                        // Stationary tap/click strictly on empty capsule background opens/closes Control Center
+                        TapHandler {
+                            id: capsuleBgTap
+                            acceptedButtons: Qt.LeftButton
+                            acceptedDevices: PointerDevice.AllDevices
+                            acceptedPointerTypes: PointerDevice.AllPointerTypes
+                            gesturePolicy: TapHandler.ReleaseWithinBounds
+                            dragThreshold: 8
+                            grabPermissions: PointerHandler.ApprovesTakeOverByAnything
+                            onTapped: eventPoint => {
+                                if (hostWindow.tapConsumedByIsland
+                                    || hostWindow.pointHitsCapsuleChild(eventPoint.position)) {
+                                    return;
+                                }
+                                const isTouch = eventPoint.device && eventPoint.device.type === PointerDevice.TouchScreen;
+                                const dist = Math.hypot(
+                                    eventPoint.position.x - eventPoint.pressPosition.x,
+                                    eventPoint.position.y - eventPoint.pressPosition.y
+                                );
+                                if (dist <= 8
+                                    && !hostWindow.isFullscreen
+                                    && ShellState.reorderingId === ""
+                                    && (!isTouch || !TabletService.gestureActive)
+                                    && !hostWindow.verticalSwipeSuppressed
+                                    && !pullDownHandler.active
+                                    && !topGapPullHandler.active) {
+                                    ShellState.toggleControlCenter();
+                                }
                             }
                         }
                     }
@@ -1547,18 +1597,35 @@ Scope {
                         acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
                     }
 
-                    // Background click surface behind controls: expands extended 3-stage cards, absorbs other clicks
-                    MouseArea {
+                    // Background click sibling strictly behind controls: expands extended 3-stage cards without stealing child drags
+                    Item {
+                        id: stageBgHitSurface
                         anchors.fill: parent
-                        acceptedButtons: Qt.LeftButton
-                        cursorShape: (hostWindow.renderedStageMode === "extended"
-                            && IslandRegistry.supportsStage(hostWindow.renderedStageId, "expanded"))
-                            ? Qt.PointingHandCursor
-                            : Qt.ArrowCursor
-                        onClicked: {
-                            if (hostWindow.renderedStageMode === "extended"
-                                && IslandRegistry.supportsStage(hostWindow.renderedStageId, "expanded")) {
-                                ShellState.setExpanded(hostWindow.renderedStageId);
+                        z: -1
+
+                        HoverHandler {
+                            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                            acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
+                            cursorShape: (hostWindow.renderedStageMode === "extended"
+                                && IslandRegistry.supportsStage(hostWindow.renderedStageId, "expanded"))
+                                ? Qt.PointingHandCursor
+                                : Qt.ArrowCursor
+                        }
+
+                        TapHandler {
+                            enabled: hostWindow.renderedStageMode === "extended"
+                                && IslandRegistry.supportsStage(hostWindow.renderedStageId, "expanded")
+                            acceptedButtons: Qt.LeftButton
+                            acceptedDevices: PointerDevice.AllDevices
+                            acceptedPointerTypes: PointerDevice.AllPointerTypes
+                            gesturePolicy: TapHandler.ReleaseWithinBounds
+                            dragThreshold: 8
+                            grabPermissions: PointerHandler.ApprovesTakeOverByAnything
+                            onTapped: {
+                                if (hostWindow.renderedStageMode === "extended"
+                                    && IslandRegistry.supportsStage(hostWindow.renderedStageId, "expanded")) {
+                                    ShellState.setExpanded(hostWindow.renderedStageId);
+                                }
                             }
                         }
                     }

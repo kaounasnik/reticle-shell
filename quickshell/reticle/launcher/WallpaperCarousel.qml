@@ -318,6 +318,7 @@ PanelWindow {
                     WheelHandler {
                         id: wheelStepper
                         acceptedDevices: PointerDevice.AllDevices
+                        acceptedPointerTypes: PointerDevice.AllPointerTypes
                         onWheel: event => {
                             const delta = (Math.abs(event.angleDelta.x) > Math.abs(event.angleDelta.y))
                                 ? event.angleDelta.x
@@ -332,6 +333,50 @@ PanelWindow {
                             } else if (carouselWindow.wheelAccum >= 120) {
                                 carouselWindow.stepBy(-1);
                                 carouselWindow.wheelAccum = 0;
+                            }
+                        }
+                    }
+
+                    DragHandler {
+                        id: carouselDrag
+                        target: null
+                        acceptedButtons: Qt.LeftButton
+                        acceptedDevices: PointerDevice.AllDevices
+                        acceptedPointerTypes: PointerDevice.AllPointerTypes
+                        xAxis.enabled: true
+                        yAxis.enabled: false
+                        dragThreshold: 12
+                        grabPermissions: PointerHandler.CanTakeOverFromItems
+                            | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+                            | PointerHandler.ApprovesTakeOverByAnything
+
+                        property real lastStepX: 0
+                        property bool steppedThisDrag: false
+
+                        onActiveChanged: {
+                            if (active) {
+                                lastStepX = centroid.scenePosition.x;
+                                steppedThisDrag = false;
+                            } else if (!steppedThisDrag) {
+                                const totalDx = centroid.scenePosition.x - centroid.scenePressPosition.x;
+                                if (Math.abs(totalDx) >= 36) {
+                                    carouselWindow.stepBy(totalDx < 0 ? 1 : -1);
+                                }
+                            }
+                        }
+
+                        onCentroidChanged: {
+                            if (!active) {
+                                return;
+                            }
+                            const stepPx = 96;
+                            let delta = centroid.scenePosition.x - lastStepX;
+                            while (Math.abs(delta) >= stepPx) {
+                                const dir = delta < 0 ? 1 : -1;
+                                carouselWindow.stepBy(dir);
+                                lastStepX += (delta < 0 ? -stepPx : stepPx);
+                                steppedThisDrag = true;
+                                delta = centroid.scenePosition.x - lastStepX;
                             }
                         }
                     }
@@ -431,7 +476,7 @@ PanelWindow {
                                         border.width: cardItem.isCurrent ? 2 : 1
                                         border.color: {
                                             if (cardItem.isCurrent) return Theme.systemAccent;
-                                            return cardArea.containsMouse
+                                            return cardHover.hovered
                                                 ? Qt.rgba(1, 1, 1, 0.24)
                                                 : Qt.rgba(1, 1, 1, 0.09);
                                         }
@@ -570,39 +615,37 @@ PanelWindow {
                                     }
                                 }
 
-                                MouseArea {
-                                    id: cardArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
+                                HoverHandler {
+                                    id: cardHover
+                                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                                    acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
                                     cursorShape: Qt.PointingHandCursor
-                                    onPressed: mouse => {
-                                        if (cardItem.isTouchGrid && touchGridLoader.item) {
-                                            const pt = cardArea.mapToItem(touchGridLoader.item, mouse.x, mouse.y);
-                                            touchGridLoader.item._beginPointer("carousel", pt.x, pt.y);
+                                    onPointChanged: {
+                                        if (hovered && cardItem.isTouchGrid && touchGridLoader.item) {
+                                            const pt = cardTransform.mapToItem(touchGridLoader.item, point.position.x, point.position.y);
+                                            touchGridLoader.item._updateHover(pt.x, pt.y);
                                         }
                                     }
-                                    onPositionChanged: mouse => {
-                                        if (cardItem.isTouchGrid && touchGridLoader.item) {
-                                            const pt = cardArea.mapToItem(touchGridLoader.item, mouse.x, mouse.y);
-                                            if (pressed) {
-                                                touchGridLoader.item._movePointer("carousel", pt.x, pt.y);
-                                            } else {
-                                                touchGridLoader.item._updateHover(pt.x, pt.y);
-                                            }
-                                        }
-                                    }
-                                    onReleased: mouse => {
-                                        if (cardItem.isTouchGrid && touchGridLoader.item) {
-                                            const pt = cardArea.mapToItem(touchGridLoader.item, mouse.x, mouse.y);
-                                            touchGridLoader.item._endPointer("carousel", pt.x, pt.y, true);
-                                        }
-                                    }
-                                    onExited: {
-                                        if (cardItem.isTouchGrid && touchGridLoader.item) {
+                                    onHoveredChanged: {
+                                        if (!hovered && cardItem.isTouchGrid && touchGridLoader.item) {
                                             touchGridLoader.item._releaseHover();
                                         }
                                     }
-                                    onClicked: {
+                                }
+
+                                TapHandler {
+                                    id: cardTap
+                                    acceptedButtons: Qt.LeftButton
+                                    acceptedDevices: PointerDevice.AllDevices
+                                    acceptedPointerTypes: PointerDevice.AllPointerTypes
+                                    gesturePolicy: TapHandler.DragThreshold
+                                    dragThreshold: 8
+                                    onTapped: eventPoint => {
+                                        if (cardItem.isTouchGrid && touchGridLoader.item) {
+                                            const pt = cardTransform.mapToItem(touchGridLoader.item, eventPoint.position.x, eventPoint.position.y);
+                                            touchGridLoader.item._beginPointer("carousel", pt.x, pt.y);
+                                            touchGridLoader.item._endPointer("carousel", pt.x, pt.y, true);
+                                        }
                                         if (carouselList.currentIndex === cardItem.index) {
                                             if (cardItem.isTouchGrid) {
                                                 WallpaperService.activateTouchGrid();

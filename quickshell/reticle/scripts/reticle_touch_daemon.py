@@ -295,9 +295,11 @@ class TouchDaemon:
         self._next_scan_at: float = 0.0
         self._last_error: str = ""
 
-        # Cached Hyprland orientation fallback (only queried if tablet-state file absent)
+        # Cached Hyprland orientation & logical screen height fallback (only queried if needed)
         self._cached_transform: int = 0
         self._cached_transform_at: float = 0.0
+        self._cached_screen_h: float = 1200.0
+        self._cached_screen_h_at: float = 0.0
 
         # Multi-touch slot state
         self._current_slot: int = 0
@@ -357,6 +359,11 @@ class TouchDaemon:
             return self._cached_transform
 
         self._cached_transform_at = now
+        self._refresh_monitor_metrics(now)
+        return self._cached_transform
+
+    def _refresh_monitor_metrics(self, now: float) -> None:
+        self._cached_screen_h_at = now
         rc, out, _ = _run_cmd(["hyprctl", "monitors", "all", "-j"], timeout=1.5)
         if rc == 0 and out:
             try:
@@ -364,11 +371,27 @@ class TouchDaemon:
                 if isinstance(mons, list):
                     for m in mons:
                         if isinstance(m, dict) and str(m.get("name", "")).startswith("eDP"):
-                            self._cached_transform = max(0, min(3, int(m.get("transform", 0))))
+                            t = max(0, min(3, int(m.get("transform", 0))))
+                            self._cached_transform = t
+                            w = float(m.get("width") or 0.0)
+                            h = float(m.get("height") or 0.0)
+                            scale = float(m.get("scale") or 1.0)
+                            if scale <= 0.0:
+                                scale = 1.0
+                            if w > 0.0 and h > 0.0:
+                                logical_w = w / scale
+                                logical_h = h / scale
+                                screen_h = logical_w if (t % 4 in (1, 3)) else logical_h
+                                self._cached_screen_h = max(480.0, screen_h)
                             break
             except (json.JSONDecodeError, ValueError, TypeError):
                 pass
-        return self._cached_transform
+
+    def _get_screen_height(self, transform: int) -> float:
+        now = time.monotonic()
+        if (now - self._cached_screen_h_at) >= 10.0 or self._cached_screen_h_at <= 0.0:
+            self._refresh_monitor_metrics(now)
+        return max(480.0, self._cached_screen_h if self._cached_screen_h > 0.0 else 1200.0)
 
     def _is_pen_in_proximity(self) -> bool:
         if not STYLUS_STATE_PATH.is_file():
@@ -696,6 +719,7 @@ class TouchDaemon:
         active_count = len(self._slots)
         if active_count > 0:
             transform = self._get_transform()
+            top_bezel_norm = min(preset["edge"], 14.0 / max(480.0, self._get_screen_height(transform)))
             coords = [self._norm_slot_xy(s, transform) for s in self._slots.values()]
             cx = sum(p[0] for p in coords) / len(coords)
             cy = sum(p[1] for p in coords) / len(coords)
@@ -711,7 +735,7 @@ class TouchDaemon:
                 self._gesture_fired = False
                 self._hold_move_active = False
                 self._pinch_start_span = 0.0
-                if cy <= preset["edge"] + 0.04:
+                if cy <= top_bezel_norm:
                     if cx < 0.28:
                         self._top_edge_zone = "left"
                     elif cx > 0.72:
@@ -741,8 +765,22 @@ class TouchDaemon:
             dx = cx - sx
             dy = cy - sy
 
-            # Assert gesture lock immediately during top-edge vertical drags or multi-finger gestures
-            if active_count >= 2 or (sy <= (preset["edge"] + 0.04) and dy > 0.012 and abs(dy) > abs(dx)):
+            # Resolve top-edge zone action so disabled top-center never locks drags
+            lock_zone = self._top_edge_zone or ("left" if sx < 0.28 else ("right" if sx > 0.72 else "center"))
+            if lock_zone == "right":
+                top_zone_action = self.settings["touchTopRightAction"]
+            elif lock_zone == "left":
+                top_zone_action = self.settings["touchTopLeftAction"]
+            else:
+                top_zone_action = self.settings["touchTopCenterAction"]
+
+            # Assert gesture lock strictly during actual top-bezel downward swipes or multi-finger gestures
+            if active_count >= 2 or (
+                sy <= top_bezel_norm
+                and dy > 0.012
+                and abs(dy) > abs(dx) * 1.4
+                and top_zone_action != "none"
+            ):
                 self._set_gesture_lock(True)
 
             # 3-finger hold + drag (repeated move_tile steps while holding)
@@ -770,7 +808,7 @@ class TouchDaemon:
 
             # 1-finger edge swipes (crisp hysteresis-latched zones: left 0..0.28, center 0.28..0.72, right 0.72..1.0)
             if self._gesture_peak_fingers == 1:
-                if sy <= preset["edge"] and dy >= preset["edge_swipe"] and abs(dy) > 1.35 * abs(dx):
+                if sy <= top_bezel_norm and dy >= preset["edge_swipe"] and abs(dy) > 1.4 * abs(dx):
                     self._gesture_fired = True
                     zone = self._top_edge_zone or ("left" if sx < 0.28 else ("right" if sx > 0.72 else "center"))
                     if zone == "right":

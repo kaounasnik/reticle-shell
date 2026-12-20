@@ -124,13 +124,18 @@ PanelWindow {
 
         HoverHandler {
             id: pillHover
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+            acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
             onHoveredChanged: pillWindow.hovered = hovered
         }
 
         TapHandler {
             id: pillTap
             acceptedDevices: PointerDevice.AllDevices
+            acceptedPointerTypes: PointerDevice.AllPointerTypes
             acceptedButtons: Qt.LeftButton
+            gesturePolicy: TapHandler.DragThreshold
+            dragThreshold: 8
             onPressedChanged: {
                 if (!dragHandler.active) {
                     pillWindow.pressing = pressed;
@@ -147,8 +152,13 @@ PanelWindow {
         DragHandler {
             id: dragHandler
             target: null
+            acceptedButtons: Qt.LeftButton
             acceptedDevices: PointerDevice.AllDevices
+            acceptedPointerTypes: PointerDevice.AllPointerTypes
             dragThreshold: 5
+            grabPermissions: PointerHandler.CanTakeOverFromItems
+                | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+                | PointerHandler.ApprovesTakeOverByAnything
 
             property bool triggered: false
 

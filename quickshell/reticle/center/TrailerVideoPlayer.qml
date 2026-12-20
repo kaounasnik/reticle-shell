@@ -270,16 +270,22 @@ Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 24
 
-                readonly property real effectiveProgress: scrubArea.pressed
-                    ? Math.max(0.0, Math.min(1.0, scrubArea.mouseX / Math.max(1, width)))
+                readonly property real effectiveProgress: (scrubDrag.active && scrubWrap.width > 0)
+                    ? Math.max(0.0, Math.min(1.0, scrubDrag.centroid.position.x / Math.max(1, width)))
                     : playerRoot.progress
+
+                function seekAt(mx) {
+                    if (playerRoot.durationMs <= 0) return;
+                    const ratio = Math.max(0.0, Math.min(1.0, mx / Math.max(1, width)));
+                    mediaPlayer.position = Math.round(ratio * playerRoot.durationMs);
+                }
 
                 Rectangle {
                     id: scrubTrack
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    height: scrubArea.containsMouse || scrubArea.pressed ? 5 : 3.5
+                    height: scrubHover.hovered || scrubDrag.active || scrubTap.pressed ? 5 : 3.5
                     radius: height / 2
                     color: Qt.rgba(1, 1, 1, 0.22)
                     antialiasing: true
@@ -298,7 +304,7 @@ Item {
                 }
 
                 Rectangle {
-                    visible: scrubArea.containsMouse || scrubArea.pressed
+                    visible: scrubHover.hovered || scrubDrag.active || scrubTap.pressed
                     x: Math.max(0, Math.min(parent.width - width, Math.round(parent.width * scrubWrap.effectiveProgress - width / 2)))
                     anchors.verticalCenter: parent.verticalCenter
                     width: 10
@@ -308,21 +314,46 @@ Item {
                     antialiasing: true
                 }
 
-                MouseArea {
-                    id: scrubArea
-                    anchors.fill: parent
-                    hoverEnabled: true
+                HoverHandler {
+                    id: scrubHover
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                    acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
                     cursorShape: Qt.PointingHandCursor
+                }
 
-                    function seekAt(mx) {
-                        if (playerRoot.durationMs <= 0) return;
-                        const ratio = Math.max(0.0, Math.min(1.0, mx / Math.max(1, width)));
-                        mediaPlayer.position = Math.round(ratio * playerRoot.durationMs);
+                TapHandler {
+                    id: scrubTap
+                    acceptedButtons: Qt.LeftButton
+                    acceptedDevices: PointerDevice.AllDevices
+                    acceptedPointerTypes: PointerDevice.AllPointerTypes
+                    gesturePolicy: TapHandler.DragThreshold
+                    dragThreshold: 6
+                    onTapped: eventPoint => scrubWrap.seekAt(eventPoint.position.x)
+                }
+
+                DragHandler {
+                    id: scrubDrag
+                    target: null
+                    acceptedButtons: Qt.LeftButton
+                    acceptedDevices: PointerDevice.AllDevices
+                    acceptedPointerTypes: PointerDevice.AllPointerTypes
+                    xAxis.enabled: true
+                    yAxis.enabled: false
+                    dragThreshold: 3
+                    grabPermissions: PointerHandler.CanTakeOverFromItems
+                        | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+                        | PointerHandler.ApprovesCancellation
+
+                    onActiveChanged: {
+                        if (active) {
+                            scrubWrap.seekAt(centroid.position.x);
+                        }
                     }
 
-                    onPressed: mouse => seekAt(mouse.x)
-                    onPositionChanged: mouse => {
-                        if (pressed) seekAt(mouse.x);
+                    onCentroidChanged: {
+                        if (active) {
+                            scrubWrap.seekAt(centroid.position.x);
+                        }
                     }
                 }
             }

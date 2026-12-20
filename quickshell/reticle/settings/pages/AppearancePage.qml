@@ -312,6 +312,7 @@ ColumnLayout {
 
                     WheelHandler {
                         acceptedDevices: PointerDevice.AllDevices
+                        acceptedPointerTypes: PointerDevice.AllPointerTypes
                         onWheel: event => {
                             const delta = (Math.abs(event.angleDelta.x) > Math.abs(event.angleDelta.y))
                                 ? event.angleDelta.x
@@ -322,10 +323,40 @@ ColumnLayout {
                         }
                     }
 
+                    DragHandler {
+                        id: wpCarouselDrag
+                        target: null
+                        acceptedButtons: Qt.LeftButton
+                        acceptedDevices: PointerDevice.AllDevices
+                        acceptedPointerTypes: PointerDevice.AllPointerTypes
+                        xAxis.enabled: true
+                        yAxis.enabled: false
+                        dragThreshold: 8
+                        grabPermissions: PointerHandler.CanTakeOverFromItems
+                            | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+                            | PointerHandler.ApprovesCancellation
+
+                        property real startContentX: 0
+
+                        onActiveChanged: {
+                            if (active) {
+                                startContentX = wpCarouselList.contentX;
+                            }
+                        }
+
+                        onCentroidChanged: {
+                            if (!active) return;
+                            const maxX = Math.max(0, wpCarouselList.contentWidth - wpCarouselList.width);
+                            const dx = centroid.scenePosition.x - centroid.scenePressPosition.x;
+                            wpCarouselList.contentX = Math.max(0, Math.min(maxX, startContentX - dx));
+                        }
+                    }
+
                     ListView {
                         id: wpCarouselList
                         anchors.fill: parent
                         orientation: ListView.Horizontal
+                        interactive: false
                         spacing: 10
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
@@ -351,7 +382,7 @@ ColumnLayout {
                             height: 120
                             radius: 10
                             color: isTouchGrid ? (isLightBg ? "#F3F2EE" : "#121212") : "#090A0E"
-                            scale: (!isTouchGrid && wpArea.pressed) ? 0.97 : 1.0
+                            scale: (!isTouchGrid && wpTap.pressed) ? 0.97 : 1.0
                             clip: true
                             antialiasing: true
 
@@ -572,7 +603,7 @@ ColumnLayout {
                                 visible: !wpTile.isTouchGrid
                                 anchors.fill: parent
                                 radius: parent.radius
-                                color: Qt.rgba(1, 1, 1, wpArea.containsMouse && !wpTile.isSelected ? 0.08 : 0.0)
+                                color: Qt.rgba(1, 1, 1, wpHover.hovered && !wpTile.isSelected ? 0.08 : 0.0)
                                 antialiasing: true
                                 Behavior on color {
                                     ColorAnimation { duration: Theme.scaledDuration(120); easing.type: Easing.OutCubic }
@@ -587,7 +618,7 @@ ColumnLayout {
                                 border.width: wpTile.isSelected ? 2 : 1
                                 border.color: wpTile.isSelected
                                     ? Theme.systemAccent
-                                    : ((!wpTile.isTouchGrid && wpArea.containsMouse) ? Qt.rgba(1, 1, 1, 0.26) : Qt.rgba(1, 1, 1, 0.12))
+                                    : ((!wpTile.isTouchGrid && wpHover.hovered) ? Qt.rgba(1, 1, 1, 0.26) : Qt.rgba(1, 1, 1, 0.12))
                                 antialiasing: true
 
                                 Behavior on border.color {
@@ -595,14 +626,23 @@ ColumnLayout {
                                 }
                             }
 
-                            MouseArea {
-                                id: wpArea
+                            HoverHandler {
+                                id: wpHover
                                 enabled: !wpTile.isTouchGrid
-                                visible: !wpTile.isTouchGrid
-                                anchors.fill: parent
-                                hoverEnabled: true
+                                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                                acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: WallpaperService.setWallpaper(wpTile.modelData.path, true)
+                            }
+
+                            TapHandler {
+                                id: wpTap
+                                enabled: !wpTile.isTouchGrid
+                                acceptedButtons: Qt.LeftButton
+                                acceptedDevices: PointerDevice.AllDevices
+                                acceptedPointerTypes: PointerDevice.AllPointerTypes
+                                gesturePolicy: TapHandler.DragThreshold
+                                dragThreshold: 8
+                                onTapped: WallpaperService.setWallpaper(wpTile.modelData.path, true)
                             }
                         }
                     }

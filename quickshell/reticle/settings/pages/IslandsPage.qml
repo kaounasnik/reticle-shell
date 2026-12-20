@@ -515,14 +515,14 @@ Item {
                                 width: chipRow.implicitWidth + 18
                                 height: 30
                                 radius: 15
-                                color: chipArea.pressed
+                                color: chipTap.pressed
                                     ? Qt.rgba(1, 1, 1, 0.16)
-                                    : (chipArea.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : "#000000")
+                                    : (chipHover.hovered ? Qt.rgba(1, 1, 1, 0.12) : "#000000")
                                 border.width: 1
-                                border.color: chipArea.containsMouse
+                                border.color: chipHover.hovered
                                     ? Qt.rgba(1, 1, 1, 0.24)
                                     : Qt.rgba(1, 1, 1, 0.12)
-                                scale: chipArea.pressed ? 0.96 : 1.0
+                                scale: chipTap.pressed ? 0.96 : 1.0
                                 antialiasing: true
 
                                 Behavior on color {
@@ -567,45 +567,64 @@ Item {
                                     }
                                 }
 
-                                MouseArea {
-                                    id: chipArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    acceptedButtons: Qt.LeftButton
+                                HoverHandler {
+                                    id: chipHover
+                                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                                    acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
                                     cursorShape: page.paletteDragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
-                                    preventStealing: page.paletteDragging
+                                }
 
-                                    property real pressPageX: 0
-                                    property real pressPageY: 0
-
-                                    onPressed: mouse => {
-                                        const p = chipArea.mapToItem(page, mouse.x, mouse.y);
-                                        pressPageX = p.x;
-                                        pressPageY = p.y;
+                                TapHandler {
+                                    id: chipTap
+                                    acceptedButtons: Qt.LeftButton
+                                    acceptedDevices: PointerDevice.AllDevices
+                                    acceptedPointerTypes: PointerDevice.AllPointerTypes
+                                    gesturePolicy: TapHandler.DragThreshold
+                                    dragThreshold: 8
+                                    onTapped: {
+                                        if (page.paletteDragging) {
+                                            return;
+                                        }
+                                        // Quick click/tap: add neatly to active Home board
+                                        const uid = HomeProfilesService.addItem(
+                                            palChip.modelData.id,
+                                            page.defaultSpawnStage,
+                                            undefined,
+                                            undefined,
+                                            boardFlick.width
+                                        );
+                                        if (uid.length > 0) {
+                                            page.topMostUid = uid;
+                                        }
                                     }
+                                }
 
-                                    onPositionChanged: mouse => {
-                                        if (!(mouse.buttons & Qt.LeftButton)) return;
-                                        const p = chipArea.mapToItem(page, mouse.x, mouse.y);
-                                        if (!page.paletteDragging && (Math.abs(p.x - pressPageX) >= 8 || Math.abs(p.y - pressPageY) >= 8)) {
+                                DragHandler {
+                                    id: chipDrag
+                                    target: null
+                                    acceptedButtons: Qt.LeftButton
+                                    acceptedDevices: PointerDevice.AllDevices
+                                    acceptedPointerTypes: PointerDevice.AllPointerTypes
+                                    dragThreshold: 8
+                                    grabPermissions: PointerHandler.CanTakeOverFromItems
+                                        | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+                                        | PointerHandler.ApprovesCancellation
+
+                                    onActiveChanged: {
+                                        if (active) {
+                                            const p = palChip.mapToItem(page, centroid.position.x, centroid.position.y);
+                                            const bPt = palChip.mapToItem(boardFrame, centroid.position.x, centroid.position.y);
                                             page.paletteDragging = true;
                                             page.draggingBoardItem = true;
                                             page.paletteDragIslandId = palChip.modelData.id;
                                             page.paletteDragName = palChip.modelData.name;
                                             page.paletteDragAccent = palChip.chipAccent;
-                                        }
-                                        if (page.paletteDragging) {
                                             page.paletteGhostX = p.x;
                                             page.paletteGhostY = p.y;
-                                            const bPt = chipArea.mapToItem(boardFrame, mouse.x, mouse.y);
                                             page.paletteOverBoard = bPt.x >= 0 && bPt.x <= boardFrame.width
                                                 && bPt.y >= 0 && bPt.y <= boardFrame.height;
-                                        }
-                                    }
-
-                                    onReleased: mouse => {
-                                        if (page.paletteDragging) {
-                                            const bPt = chipArea.mapToItem(boardCanvas, mouse.x, mouse.y);
+                                        } else if (page.paletteDragging) {
+                                            const bPt = palChip.mapToItem(boardCanvas, centroid.position.x, centroid.position.y);
                                             const droppedOnBoard = page.paletteOverBoard;
                                             const dropId = page.paletteDragIslandId;
                                             page.paletteDragging = false;
@@ -621,26 +640,17 @@ Item {
                                                     page.topMostUid = uid;
                                                 }
                                             }
-                                            return;
-                                        }
-
-                                        // Quick click: add neatly to active Home board
-                                        const uid = HomeProfilesService.addItem(
-                                            palChip.modelData.id,
-                                            page.defaultSpawnStage,
-                                            undefined,
-                                            undefined,
-                                            boardFlick.width
-                                        );
-                                        if (uid.length > 0) {
-                                            page.topMostUid = uid;
                                         }
                                     }
 
-                                    onCanceled: {
-                                        page.paletteDragging = false;
-                                        page.draggingBoardItem = false;
-                                        page.paletteOverBoard = false;
+                                    onCentroidChanged: {
+                                        if (!active || !page.paletteDragging) return;
+                                        const p = palChip.mapToItem(page, centroid.position.x, centroid.position.y);
+                                        page.paletteGhostX = p.x;
+                                        page.paletteGhostY = p.y;
+                                        const bPt = palChip.mapToItem(boardFrame, centroid.position.x, centroid.position.y);
+                                        page.paletteOverBoard = bPt.x >= 0 && bPt.x <= boardFrame.width
+                                            && bPt.y >= 0 && bPt.y <= boardFrame.height;
                                     }
                                 }
                             }

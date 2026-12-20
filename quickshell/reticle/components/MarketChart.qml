@@ -11,7 +11,7 @@ Item {
     property bool sparklineOnly: false
     property string currencySymbol: "$"
 
-    // Read-only live scrub outputs (driven by HoverHandler + MouseArea when !sparklineOnly)
+    // Read-only live scrub outputs (driven by HoverHandler + TapHandler + DragHandler when !sparklineOnly)
     property bool _scrubbing: false
     property real _scrubPrice: 0
     property real _scrubTimeMs: 0
@@ -21,7 +21,7 @@ Item {
     readonly property real scrubPrice: _scrubPrice
     readonly property real scrubTimeMs: _scrubTimeMs
     readonly property int scrubIndex: _scrubIndex
-    readonly property bool dragging: !sparklineOnly && scrubArea.pressed
+    readonly property bool dragging: !sparklineOnly && (scrubDrag.active || scrubTap.pressed)
 
     readonly property color accentColor: positive ? Theme.positive : Theme.critical
 
@@ -380,45 +380,60 @@ Item {
     HoverHandler {
         id: scrubHover
         enabled: !chart.sparklineOnly
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+        acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
+        cursorShape: chart.sparklineOnly ? Qt.ArrowCursor : Qt.CrossCursor
         onPointChanged: {
-            if (hovered) {
+            if (hovered && !scrubDrag.active) {
                 chart._updateScrubAtX(point.position.x);
             }
         }
         onHoveredChanged: {
             if (hovered) {
                 chart._updateScrubAtX(point.position.x);
-            } else if (!scrubArea.pressed) {
+            } else if (!scrubDrag.active) {
                 chart._clearScrub();
             }
         }
     }
 
-    MouseArea {
-        id: scrubArea
-        anchors.fill: parent
+    TapHandler {
+        id: scrubTap
         enabled: !chart.sparklineOnly
-        hoverEnabled: !chart.sparklineOnly
-        preventStealing: true
         acceptedButtons: Qt.LeftButton
-        cursorShape: chart.sparklineOnly ? Qt.ArrowCursor : Qt.CrossCursor
+        acceptedDevices: PointerDevice.AllDevices
+        acceptedPointerTypes: PointerDevice.AllPointerTypes
+        gesturePolicy: TapHandler.DragThreshold
+        dragThreshold: 6
+        onTapped: eventPoint => chart._updateScrubAtX(eventPoint.position.x)
+    }
 
-        onPressed: mouse => chart._updateScrubAtX(mouse.x)
-        onPositionChanged: mouse => {
-            if (containsMouse || pressed) {
-                chart._updateScrubAtX(mouse.x);
-            }
-        }
-        onReleased: {
-            if (!containsMouse && !scrubHover.hovered) {
+    DragHandler {
+        id: scrubDrag
+        enabled: !chart.sparklineOnly
+        target: null
+        acceptedButtons: Qt.LeftButton
+        acceptedDevices: PointerDevice.AllDevices
+        acceptedPointerTypes: PointerDevice.AllPointerTypes
+        xAxis.enabled: true
+        yAxis.enabled: false
+        dragThreshold: 3
+        grabPermissions: PointerHandler.CanTakeOverFromItems
+            | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+            | PointerHandler.ApprovesCancellation
+
+        onActiveChanged: {
+            if (active) {
+                chart._updateScrubAtX(centroid.position.x);
+            } else if (!scrubHover.hovered) {
                 chart._clearScrub();
             }
         }
-        onExited: {
-            if (!pressed) {
-                chart._clearScrub();
+
+        onCentroidChanged: {
+            if (active) {
+                chart._updateScrubAtX(centroid.position.x);
             }
         }
-        onCanceled: chart._clearScrub()
     }
 }

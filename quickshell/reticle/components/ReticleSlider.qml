@@ -14,7 +14,7 @@ Item {
     // Internal visual ratio tracked independently from external `value` while dragging
     property real dragValue: 0.0
     property real wheelAccum: 0
-    readonly property bool dragging: dragArea.pressed
+    readonly property bool dragging: sliderDrag.active || sliderTap.pressed
 
     implicitWidth: 200
     implicitHeight: 24
@@ -48,7 +48,7 @@ Item {
     // Compute directly from `value` so external updates (e.g. Fn + Space D-Bus sync)
     // always reflect immediately without waiting on dependent property evaluation order.
     onValueChanged: {
-        if (!dragArea.pressed) {
+        if (!slider.dragging) {
             dragValue = clamp01(value);
         }
     }
@@ -60,7 +60,7 @@ Item {
         radius: height / 2
         color: Theme.tileOffBg
         border.width: 1
-        border.color: (dragArea.containsMouse || dragArea.pressed)
+        border.color: (sliderHover.hovered || slider.dragging)
             ? Qt.rgba(1, 1, 1, 0.22)
             : Theme.borderHairline
         clip: true
@@ -84,7 +84,7 @@ Item {
             antialiasing: true
 
             Behavior on width {
-                enabled: !dragArea.pressed
+                enabled: !slider.dragging
                 NumberAnimation {
                     duration: Theme.scaledDuration(110)
                     easing.type: Easing.OutCubic
@@ -100,7 +100,7 @@ Item {
                 width: 4
                 height: Math.max(8, parent.height - 12)
                 radius: 2
-                color: Qt.rgba(0, 0, 0, dragArea.pressed ? 0.55 : 0.35)
+                color: Qt.rgba(0, 0, 0, slider.dragging ? 0.55 : 0.35)
                 antialiasing: true
             }
         }
@@ -109,8 +109,9 @@ Item {
     WheelHandler {
         enabled: slider.interactive
         acceptedDevices: PointerDevice.AllDevices
+        acceptedPointerTypes: PointerDevice.AllPointerTypes
         onWheel: event => {
-            if (dragArea.pressed) {
+            if (slider.dragging) {
                 return;
             }
             const delta = (Math.abs(event.angleDelta.y) >= Math.abs(event.angleDelta.x))
@@ -134,22 +135,53 @@ Item {
         }
     }
 
-    MouseArea {
-        id: dragArea
-        anchors.fill: parent
+    HoverHandler {
+        id: sliderHover
         enabled: slider.interactive
-        hoverEnabled: true
-        preventStealing: true
-        acceptedButtons: Qt.LeftButton
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+        acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
         cursorShape: Qt.PointingHandCursor
+    }
 
-        onPressed: mouse => {
-            slider.commitDragX(mouse.x);
+    TapHandler {
+        id: sliderTap
+        enabled: slider.interactive
+        acceptedButtons: Qt.LeftButton
+        acceptedDevices: PointerDevice.AllDevices
+        acceptedPointerTypes: PointerDevice.AllPointerTypes
+        gesturePolicy: TapHandler.ReleaseWithinBounds
+        dragThreshold: 6
+        grabPermissions: PointerHandler.CanTakeOverFromItems
+            | PointerHandler.CanTakeOverFromHandlersOfSameType
+            | PointerHandler.ApprovesTakeOverByAnything
+        onTapped: eventPoint => {
+            slider.commitDragX(eventPoint.position.x);
+        }
+    }
+
+    DragHandler {
+        id: sliderDrag
+        enabled: slider.interactive
+        target: null
+        acceptedButtons: Qt.LeftButton
+        acceptedDevices: PointerDevice.AllDevices
+        acceptedPointerTypes: PointerDevice.AllPointerTypes
+        xAxis.enabled: true
+        yAxis.enabled: false
+        dragThreshold: 3
+        grabPermissions: PointerHandler.CanTakeOverFromItems
+            | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+            | PointerHandler.ApprovesCancellation
+
+        onActiveChanged: {
+            if (active) {
+                slider.commitDragX(centroid.position.x);
+            }
         }
 
-        onPositionChanged: mouse => {
-            if (pressed) {
-                slider.commitDragX(mouse.x);
+        onCentroidChanged: {
+            if (active) {
+                slider.commitDragX(centroid.position.x);
             }
         }
     }

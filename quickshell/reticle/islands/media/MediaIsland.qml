@@ -1180,7 +1180,7 @@ Item {
 
         signal seekRequested(real seconds)
 
-        readonly property bool dragging: scrubArea.pressed
+        readonly property bool dragging: scrubDrag.active
         property real dragRatio: 0.0
 
         readonly property real liveRatio: {
@@ -1213,7 +1213,12 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
 
-            readonly property real trackH: (scrubArea.containsMouse || scrubArea.pressed) ? 6 : 4
+            readonly property real trackH: (scrubHover.hovered || scrubDrag.active || scrubTap.pressed) ? 6 : 4
+
+            function ratioForX(mx) {
+                const w = Math.max(1, width);
+                return Math.max(0.0, Math.min(1.0, mx / w));
+            }
 
             Rectangle {
                 id: trackBg
@@ -1247,7 +1252,7 @@ Item {
                     }
 
                     Behavior on width {
-                        enabled: !scrubArea.pressed
+                        enabled: !playline.dragging
                         NumberAnimation {
                             duration: Theme.scaledDuration(120)
                             easing.type: Easing.OutCubic
@@ -1256,35 +1261,59 @@ Item {
                 }
             }
 
-            MouseArea {
-                id: scrubArea
-                anchors.fill: parent
+            HoverHandler {
+                id: scrubHover
                 enabled: playline.canSeek
-                hoverEnabled: true
-                preventStealing: true
-                acceptedButtons: Qt.LeftButton
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
                 cursorShape: playline.canSeek ? Qt.PointingHandCursor : Qt.ArrowCursor
+            }
 
-                function ratioForX(mx) {
-                    const w = Math.max(1, width);
-                    return Math.max(0.0, Math.min(1.0, mx / w));
-                }
-
-                onPressed: mouse => {
-                    playline.dragRatio = ratioForX(mouse.x);
-                }
-
-                onPositionChanged: mouse => {
-                    if (pressed) {
-                        playline.dragRatio = ratioForX(mouse.x);
-                    }
-                }
-
-                onReleased: mouse => {
-                    const targetRatio = ratioForX(mouse.x);
+            TapHandler {
+                id: scrubTap
+                enabled: playline.canSeek
+                acceptedButtons: Qt.LeftButton
+                acceptedDevices: PointerDevice.AllDevices
+                acceptedPointerTypes: PointerDevice.AllPointerTypes
+                gesturePolicy: TapHandler.ReleaseWithinBounds
+                dragThreshold: 6
+                grabPermissions: PointerHandler.CanTakeOverFromItems
+                    | PointerHandler.CanTakeOverFromHandlersOfSameType
+                    | PointerHandler.ApprovesTakeOverByAnything
+                onTapped: eventPoint => {
+                    const targetRatio = trackHost.ratioForX(eventPoint.position.x);
                     playline.dragRatio = targetRatio;
                     if (playline.length > 0.0) {
                         playline.seekRequested(targetRatio * playline.length);
+                    }
+                }
+            }
+
+            DragHandler {
+                id: scrubDrag
+                enabled: playline.canSeek
+                target: null
+                acceptedButtons: Qt.LeftButton
+                acceptedDevices: PointerDevice.AllDevices
+                acceptedPointerTypes: PointerDevice.AllPointerTypes
+                xAxis.enabled: true
+                yAxis.enabled: false
+                dragThreshold: 3
+                grabPermissions: PointerHandler.CanTakeOverFromItems
+                    | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+                    | PointerHandler.ApprovesCancellation
+
+                onActiveChanged: {
+                    if (active) {
+                        playline.dragRatio = trackHost.ratioForX(centroid.position.x);
+                    } else if (playline.length > 0.0) {
+                        playline.seekRequested(playline.dragRatio * playline.length);
+                    }
+                }
+
+                onCentroidChanged: {
+                    if (active) {
+                        playline.dragRatio = trackHost.ratioForX(centroid.position.x);
                     }
                 }
             }

@@ -24,7 +24,7 @@ Item {
 
     property real dragValue: 0.0
     property real wheelAccum: 0
-    readonly property bool dragging: dragArea.pressed
+    readonly property bool dragging: sliderDrag.active || sliderTap.pressed
 
     readonly property bool isLightFill: {
         const c = Qt.color(fillColor);
@@ -87,7 +87,7 @@ Item {
     }
 
     onValueChanged: {
-        if (!dragArea.pressed) {
+        if (!slider.dragging) {
             dragValue = clamp01(value);
         }
     }
@@ -97,7 +97,7 @@ Item {
         id: track
         anchors.fill: parent
         radius: height / 2
-        color: dragArea.containsMouse || dragArea.pressed
+        color: sliderHover.hovered || slider.dragging
             ? Qt.rgba(1, 1, 1, 0.15)
             : Qt.rgba(1, 1, 1, 0.12)
         antialiasing: true
@@ -122,7 +122,7 @@ Item {
             antialiasing: true
 
             Behavior on width {
-                enabled: !dragArea.pressed
+                enabled: !slider.dragging
                 NumberAnimation {
                     duration: Theme.scaledDuration(120)
                     easing.type: Easing.OutCubic
@@ -142,8 +142,9 @@ Item {
     WheelHandler {
         enabled: slider.interactive
         acceptedDevices: PointerDevice.AllDevices
+        acceptedPointerTypes: PointerDevice.AllPointerTypes
         onWheel: event => {
-            if (dragArea.pressed) {
+            if (slider.dragging) {
                 return;
             }
             const delta = (Math.abs(event.angleDelta.y) >= Math.abs(event.angleDelta.x))
@@ -167,22 +168,53 @@ Item {
         }
     }
 
-    MouseArea {
-        id: dragArea
-        anchors.fill: parent
+    HoverHandler {
+        id: sliderHover
         enabled: slider.interactive
-        hoverEnabled: true
-        preventStealing: true
-        acceptedButtons: Qt.LeftButton
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+        acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
         cursorShape: Qt.PointingHandCursor
+    }
 
-        onPressed: mouse => {
-            slider.commitDragX(mouse.x);
+    TapHandler {
+        id: sliderTap
+        enabled: slider.interactive
+        acceptedButtons: Qt.LeftButton
+        acceptedDevices: PointerDevice.AllDevices
+        acceptedPointerTypes: PointerDevice.AllPointerTypes
+        gesturePolicy: TapHandler.ReleaseWithinBounds
+        dragThreshold: 6
+        grabPermissions: PointerHandler.CanTakeOverFromItems
+            | PointerHandler.CanTakeOverFromHandlersOfSameType
+            | PointerHandler.ApprovesTakeOverByAnything
+        onTapped: eventPoint => {
+            slider.commitDragX(eventPoint.position.x);
+        }
+    }
+
+    DragHandler {
+        id: sliderDrag
+        enabled: slider.interactive
+        target: null
+        acceptedButtons: Qt.LeftButton
+        acceptedDevices: PointerDevice.AllDevices
+        acceptedPointerTypes: PointerDevice.AllPointerTypes
+        xAxis.enabled: true
+        yAxis.enabled: false
+        dragThreshold: 3
+        grabPermissions: PointerHandler.CanTakeOverFromItems
+            | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+            | PointerHandler.ApprovesCancellation
+
+        onActiveChanged: {
+            if (active) {
+                slider.commitDragX(centroid.position.x);
+            }
         }
 
-        onPositionChanged: mouse => {
-            if (pressed) {
-                slider.commitDragX(mouse.x);
+        onCentroidChanged: {
+            if (active) {
+                slider.commitDragX(centroid.position.x);
             }
         }
     }
@@ -290,12 +322,26 @@ Item {
             }
         }
 
-        MouseArea {
+        Item {
             anchors.fill: parent
             anchors.margins: -4
-            enabled: slider.iconClickable
-            cursorShape: Qt.PointingHandCursor
-            onClicked: slider.iconClicked()
+
+            HoverHandler {
+                enabled: slider.iconClickable
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
+                cursorShape: Qt.PointingHandCursor
+            }
+
+            TapHandler {
+                enabled: slider.iconClickable
+                acceptedButtons: Qt.LeftButton
+                acceptedDevices: PointerDevice.AllDevices
+                acceptedPointerTypes: PointerDevice.AllPointerTypes
+                gesturePolicy: TapHandler.ReleaseWithinBounds
+                grabPermissions: PointerHandler.CanTakeOverFromAnything
+                onTapped: slider.iconClicked()
+            }
         }
     }
 

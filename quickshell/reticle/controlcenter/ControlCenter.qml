@@ -674,10 +674,15 @@ PanelWindow {
                         DragHandler {
                             id: swipeCloseHandler
                             target: null
+                            acceptedButtons: Qt.LeftButton
                             acceptedDevices: PointerDevice.AllDevices
+                            acceptedPointerTypes: PointerDevice.AllPointerTypes
                             xAxis.enabled: false
                             yAxis.enabled: true
                             dragThreshold: 6
+                            grabPermissions: PointerHandler.CanTakeOverFromItems
+                                | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+                                | PointerHandler.ApprovesTakeOverByAnything
 
                             onCentroidChanged: {
                                 if (!active) {
@@ -702,10 +707,19 @@ PanelWindow {
                             }
                         }
 
-                        MouseArea {
-                            anchors.fill: parent
+                        HoverHandler {
+                            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                            acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: ShellState.controlCenterOpen = false
+                        }
+
+                        TapHandler {
+                            acceptedButtons: Qt.LeftButton
+                            acceptedDevices: PointerDevice.AllDevices
+                            acceptedPointerTypes: PointerDevice.AllPointerTypes
+                            gesturePolicy: TapHandler.DragThreshold
+                            dragThreshold: 8
+                            onTapped: ShellState.controlCenterOpen = false
                         }
                     }
                 }

@@ -443,6 +443,7 @@ PanelWindow {
 
                             TapHandler {
                                 acceptedDevices: PointerDevice.AllDevices
+                                acceptedPointerTypes: PointerDevice.AllPointerTypes
                                 gesturePolicy: TapHandler.ReleaseWithinBounds
                                 onTapped: {
                                     searchInput.forceActiveFocus();

@@ -491,11 +491,15 @@ PanelWindow {
                             }
 
                             HoverHandler {
+                                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                                acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
                                 cursorShape: Qt.PointingHandCursor
                             }
 
                             TapHandler {
+                                acceptedButtons: Qt.LeftButton
                                 acceptedDevices: PointerDevice.AllDevices
+                                acceptedPointerTypes: PointerDevice.AllPointerTypes
                                 gesturePolicy: TapHandler.ReleaseWithinBounds
                                 onTapped: TabletService.setOskLayout("en")
                             }
@@ -518,11 +522,15 @@ PanelWindow {
                             }
 
                             HoverHandler {
+                                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                                acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
                                 cursorShape: Qt.PointingHandCursor
                             }
 
                             TapHandler {
+                                acceptedButtons: Qt.LeftButton
                                 acceptedDevices: PointerDevice.AllDevices
+                                acceptedPointerTypes: PointerDevice.AllPointerTypes
                                 gesturePolicy: TapHandler.ReleaseWithinBounds
                                 onTapped: TabletService.setOskLayout("gr")
                             }
@@ -576,11 +584,17 @@ PanelWindow {
 
                     HoverHandler {
                         id: grabHover
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                        acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
                         cursorShape: oskDrag.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
                     }
 
                     TapHandler {
+                        acceptedButtons: Qt.LeftButton
                         acceptedDevices: PointerDevice.AllDevices
+                        acceptedPointerTypes: PointerDevice.AllPointerTypes
+                        gesturePolicy: TapHandler.DragThreshold
+                        dragThreshold: 8
                         onDoubleTapped: {
                             SettingsService.resetOskPosition();
                             oskWindow.applyStoredOrDefaultPosition();
@@ -593,8 +607,13 @@ PanelWindow {
                     DragHandler {
                         id: oskDrag
                         target: null
+                        acceptedButtons: Qt.LeftButton
                         acceptedDevices: PointerDevice.AllDevices
+                        acceptedPointerTypes: PointerDevice.AllPointerTypes
                         dragThreshold: 4
+                        grabPermissions: PointerHandler.CanTakeOverFromItems
+                            | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+                            | PointerHandler.ApprovesTakeOverByAnything
 
                         property real startCardX: 0
                         property real startCardY: 0
@@ -660,6 +679,8 @@ PanelWindow {
 
                     HoverHandler {
                         id: hideHover
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                        acceptedPointerTypes: PointerDevice.Generic | PointerDevice.Finger | PointerDevice.Cursor | PointerDevice.Pen
                         cursorShape: Qt.PointingHandCursor
                     }
 
@@ -667,6 +688,7 @@ PanelWindow {
                         id: hideTap
                         acceptedButtons: Qt.LeftButton
                         acceptedDevices: PointerDevice.AllDevices
+                        acceptedPointerTypes: PointerDevice.AllPointerTypes
                         gesturePolicy: TapHandler.ReleaseWithinBounds
                         onTapped: TabletService.hideOsk(true)
                     }

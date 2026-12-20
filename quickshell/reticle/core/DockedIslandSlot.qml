@@ -220,7 +220,7 @@ Item {
         }
     }
 
-    // Movement-checked TapHandler + horizontal-only DragHandler (10px threshold).
+    // Movement-checked TapHandler + horizontal-only DragHandler (8px threshold).
     // Strictly accepts Qt.LeftButton only so MiddleButton (Audio mute) & Wheel (Audio volume) pass through unobstructed.
     Item {
         id: slotGestureSurface
@@ -231,9 +231,17 @@ Item {
             id: slotTap
             acceptedButtons: Qt.LeftButton
             acceptedDevices: PointerDevice.AllDevices
+            acceptedPointerTypes: PointerDevice.AllPointerTypes
             gesturePolicy: TapHandler.ReleaseWithinBounds
+            dragThreshold: 8
+            grabPermissions: PointerHandler.CanTakeOverFromItems
+                | PointerHandler.CanTakeOverFromHandlersOfSameType
+                | PointerHandler.ApprovesTakeOverByAnything
 
             onTapped: eventPoint => {
+                if (slot.hostWindowRef) {
+                    slot.hostWindowRef.markIslandTapConsumed();
+                }
                 const isTouch = eventPoint.device && eventPoint.device.type === PointerDevice.TouchScreen;
                 const dist = Math.hypot(
                     eventPoint.position.x - eventPoint.pressPosition.x,
@@ -243,7 +251,7 @@ Item {
                     && !reorderDrag.verticalAborted
                     && (!isTouch || !TabletService.gestureActive)
                     && !(slot.hostWindowRef && slot.hostWindowRef.verticalSwipeSuppressed)
-                    && dist <= 10) {
+                    && dist <= 8) {
                     slot.triggerPrimaryClick();
                 }
             }
@@ -254,11 +262,16 @@ Item {
             target: null
             acceptedButtons: Qt.LeftButton
             acceptedDevices: PointerDevice.AllDevices
+            acceptedPointerTypes: PointerDevice.AllPointerTypes
             xAxis.enabled: true
             yAxis.enabled: false
-            dragThreshold: 10
+            dragThreshold: 8
+            grabPermissions: PointerHandler.CanTakeOverFromItems
+                | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+                | PointerHandler.ApprovesTakeOverByAnything
 
-            property real pressOffsetInSlot: 0
+            property real startSlotX: 0
+            property real startScrollX: 0
             property bool verticalAborted: false
 
             onActiveChanged: {
@@ -271,7 +284,7 @@ Item {
                     }
                     const dx = centroid.scenePosition.x - centroid.scenePressPosition.x;
                     const dy = centroid.scenePosition.y - centroid.scenePressPosition.y;
-                    if (dy > 10 && Math.abs(dy) > Math.abs(dx)) {
+                    if (dy > 14 && Math.abs(dy) > 1.4 * Math.abs(dx)) {
                         verticalAborted = true;
                         if (slot.hostWindowRef) {
                             slot.hostWindowRef.suppressVerticalSwipe();
@@ -282,19 +295,11 @@ Item {
                     if (!slot.stripContentRef || !slot.hostWindowRef) {
                         return;
                     }
-                    const pressPt = slotGestureSurface.mapToItem(
-                        slot.stripContentRef,
-                        centroid.pressPosition.x,
-                        centroid.pressPosition.y
-                    );
-                    const curPt = slotGestureSurface.mapToItem(
-                        slot.stripContentRef,
-                        centroid.position.x,
-                        centroid.position.y
-                    );
-                    pressOffsetInSlot = pressPt.x - slot.x;
+                    startSlotX = slot.x;
+                    startScrollX = slot.hostWindowRef.stripScrollX;
                     slot.draggingSelf = true;
-                    slot.dragVisualX = slot.hostWindowRef.clampDragX(curPt.x - pressOffsetInSlot, slot.width);
+                    const scrollDelta = slot.hostWindowRef.stripScrollX - startScrollX;
+                    slot.dragVisualX = slot.hostWindowRef.clampDragX(startSlotX + dx + scrollDelta, slot.width);
                     slot.hostWindowRef.beginSlotReorder(slot.islandId);
                     slot.hostWindowRef.updateSlotReorder(slot.islandId, slot.dragVisualX, slot.width);
                 } else {
@@ -315,19 +320,15 @@ Item {
                 const dx = centroid.scenePosition.x - centroid.scenePressPosition.x;
                 const dy = centroid.scenePosition.y - centroid.scenePressPosition.y;
                 if (!slot.draggingSelf) {
-                    if (dy > 10 && Math.abs(dy) > Math.abs(dx)) {
+                    if (dy > 14 && Math.abs(dy) > 1.4 * Math.abs(dx)) {
                         verticalAborted = true;
                         slot.hostWindowRef.suppressVerticalSwipe();
                         return;
                     }
                     return;
                 }
-                const curPt = slotGestureSurface.mapToItem(
-                    slot.stripContentRef,
-                    centroid.position.x,
-                    centroid.position.y
-                );
-                slot.dragVisualX = slot.hostWindowRef.clampDragX(curPt.x - pressOffsetInSlot, slot.width);
+                const scrollDelta = slot.hostWindowRef.stripScrollX - startScrollX;
+                slot.dragVisualX = slot.hostWindowRef.clampDragX(startSlotX + dx + scrollDelta, slot.width);
                 slot.hostWindowRef.updateSlotReorder(slot.islandId, slot.dragVisualX, slot.width);
             }
         }
