@@ -10,22 +10,27 @@
     "config_dir": "~/.config/hypr",
     "entrypoint": "~/.config/hypr/hyprland.lua",
     "backup_dir": "~/.config/reticle/backups/pre-reticle-hypr",
+    "deduplicate_reticle_layer_rules": true,
     "ensure_requires": [
       {
-        "module": "reticle-autostart",
-        "comment": "-- Reticle Shell canonical session autostart (Phase 9 Batch 2)"
+        "module": "reticle-layers",
+        "comment": "-- Reticle Shell canonical layer & window rules"
+      },
+      {
+        "module": "reticle-theme",
+        "comment": "-- Reticle Theme Engine dynamic borders"
       },
       {
         "module": "reticle-monitors",
         "comment": "-- Reticle Settings managed display & VRR rules"
       },
       {
-        "module": "reticle-input",
-        "comment": "-- Reticle Settings managed trackpad, pointer & keyboard"
+        "module": "reticle-keyboard",
+        "comment": "-- Reticle Settings managed keyboard layouts"
       },
       {
-        "module": "reticle-theme",
-        "comment": "-- Reticle Theme Engine dynamic borders"
+        "module": "reticle-input",
+        "comment": "-- Reticle Settings managed trackpad, pointer & keyboard"
       },
       {
         "module": "reticle-a11y",
@@ -34,6 +39,10 @@
       {
         "module": "reticle-binds",
         "comment": "-- Reticle Shell managed keybinds (Phase 8 Batch 2)"
+      },
+      {
+        "module": "reticle-autostart",
+        "comment": "-- Reticle Shell canonical session autostart (Phase 9 Batch 2)"
       }
     ],
     "ensure_options": {
@@ -52,6 +61,30 @@
     }
   },
   "files": [
+    {
+      "id": "quickshell-reticle",
+      "source": "quickshell/reticle",
+      "target": "~/.config/quickshell/reticle",
+      "mode": "symlink",
+      "reload": "none",
+      "description": "Live symlink wiring `qs -c reticle` to the Reticle Shell QML source tree."
+    },
+    {
+      "id": "hypr-entrypoint",
+      "source": "assets/hypr/hyprland.lua",
+      "target": "~/.config/hypr/hyprland.lua",
+      "mode": "create_if_missing",
+      "reload": "hyprland",
+      "description": "Canonical minimal Hyprland 0.57.2+ Lua entrypoint created only when no hyprland.lua exists yet."
+    },
+    {
+      "id": "hypr-reticle-layers",
+      "source": "assets/hypr/reticle-layers.lua",
+      "target": "~/.config/hypr/reticle-layers.lua",
+      "mode": "managed",
+      "reload": "hyprland",
+      "description": "Canonical Hyprland 0.57.2+ Lua layer blur, animation, and Reticle floating window rules."
+    },
     {
       "id": "hypr-reticle-autostart",
       "source": "assets/hypr/reticle-autostart.lua",
@@ -75,6 +108,14 @@
       "mode": "preserve_if_modified",
       "reload": "hyprland",
       "description": "Reticle Theme Engine Lua drop-in (dark Qt/GTK/XDG env exports, resize_on_border=false, pure #000000 canvas, dynamic borders)."
+    },
+    {
+      "id": "hypr-reticle-keyboard",
+      "source": "assets/hypr/reticle-keyboard.lua",
+      "target": "~/.config/hypr/reticle-keyboard.lua",
+      "mode": "preserve_if_modified",
+      "reload": "hyprland",
+      "description": "Default Hyprland 0.57.2+ Lua keyboard layout drop-in managed by keyboard_layouts.py."
     },
     {
       "id": "hypr-reticle-input",
@@ -194,6 +235,7 @@
       "source": "scripts/reticle-shell-launch",
       "target": "~/.local/bin/reticle-shell-launch",
       "mode": "symlink",
+      "executable": true,
       "reload": "none",
       "description": "Live symlink to Reticle Shell launcher, daemon orchestrator, and safe reload wrapper."
     },
@@ -202,6 +244,7 @@
       "source": "scripts/reticle-greeter-sync",
       "target": "~/.local/bin/reticle-greeter-sync",
       "mode": "symlink",
+      "executable": true,
       "reload": "none",
       "description": "Live symlink to the passwordless wallpaper & theme sync helper for reticle-greeter."
     },
@@ -210,8 +253,95 @@
       "source": "scripts/reticle-launch-app",
       "target": "~/.local/bin/reticle-launch-app",
       "mode": "symlink",
+      "executable": true,
       "reload": "none",
       "description": "Live symlink to Reticle Shell default app launcher helper used by Hyprland keybinds."
+    },
+    {
+      "id": "bin-reticle-center",
+      "source": "scripts/reticle-center",
+      "target": "~/.local/bin/reticle-center",
+      "mode": "symlink",
+      "executable": true,
+      "reload": "none",
+      "description": "Live symlink to Reticle Shell Center launcher helper."
+    },
+    {
+      "id": "bin-reticle-clipboard",
+      "source": "scripts/reticle-clipboard",
+      "target": "~/.local/bin/reticle-clipboard",
+      "mode": "symlink",
+      "executable": true,
+      "reload": "none",
+      "description": "Live symlink to Reticle Clipboard overlay toggle helper."
+    },
+    {
+      "id": "bin-reticle-pip",
+      "source": "scripts/reticle-pip",
+      "target": "~/.local/bin/reticle-pip",
+      "mode": "symlink",
+      "executable": true,
+      "reload": "none",
+      "description": "Live symlink to Reticle Picture-in-Picture window helper."
+    },
+    {
+      "id": "bin-reticle-screenshot",
+      "source": "scripts/reticle-screenshot",
+      "target": "~/.local/bin/reticle-screenshot",
+      "mode": "symlink",
+      "executable": true,
+      "reload": "none",
+      "description": "Live symlink to Reticle Screenshot Studio helper."
+    },
+    {
+      "id": "bin-reticle-settings",
+      "source": "scripts/reticle-settings",
+      "target": "~/.local/bin/reticle-settings",
+      "mode": "symlink",
+      "executable": true,
+      "reload": "none",
+      "description": "Live symlink to Reticle Settings launcher helper."
+    },
+    {
+      "id": "bin-reticle-doctor",
+      "source": "scripts/reticle-doctor",
+      "target": "~/.local/bin/reticle-doctor",
+      "mode": "symlink",
+      "executable": true,
+      "reload": "none",
+      "description": "Live symlink to Reticle Shell post-install and live diagnostics script."
+    },
+    {
+      "id": "desktop-reticle-center",
+      "source": "assets/reticle-center.desktop",
+      "target": "~/.local/share/applications/reticle-center.desktop",
+      "mode": "managed",
+      "reload": "none",
+      "description": "Desktop entry for Reticle Shell Center."
+    },
+    {
+      "id": "desktop-reticle-settings",
+      "source": "assets/reticle-settings.desktop",
+      "target": "~/.local/share/applications/reticle-settings.desktop",
+      "mode": "managed",
+      "reload": "none",
+      "description": "Desktop entry for Reticle Settings."
+    },
+    {
+      "id": "icon-reticle-center",
+      "source": "assets/branding/reticle-app-icon.svg",
+      "target": "~/.local/share/icons/hicolor/scalable/apps/reticle-center.svg",
+      "mode": "managed",
+      "reload": "none",
+      "description": "Application icon for Reticle Shell Center."
+    },
+    {
+      "id": "icon-reticle-settings",
+      "source": "assets/reticle-settings.svg",
+      "target": "~/.local/share/icons/hicolor/scalable/apps/reticle-settings.svg",
+      "mode": "managed",
+      "reload": "none",
+      "description": "Application icon for Reticle Settings."
     },
     {
       "id": "fastfetch-config",
@@ -259,6 +389,16 @@
       "requires_root": true,
       "reload": "greetd",
       "description": "Minimal isolated #000000 Hyprland compositor config running qs -p /usr/share/reticle-greeter."
+    },
+    {
+      "id": "greetd-environments",
+      "source": "assets/greetd/environments",
+      "target": "/etc/greetd/environments",
+      "mode": "managed",
+      "file_mode": "0644",
+      "requires_root": true,
+      "reload": "greetd",
+      "description": "Canonical greetd allowed session environments list (/usr/bin/Hyprland)."
     },
     {
       "id": "reticle-greeter-shell",
@@ -314,6 +454,26 @@
       "requires_root": true,
       "reload": "udev",
       "description": "Grants input group 0660 read/write permissions on /dev/uinput for passwordless OSK, touch, and stylus input."
+    },
+    {
+      "id": "pacman-reticle-sync-hook",
+      "source": "assets/pacman/99-reticle-sync.hook",
+      "target": "/etc/pacman.d/hooks/99-reticle-sync.hook",
+      "mode": "managed",
+      "file_mode": "0644",
+      "requires_root": true,
+      "reload": "none",
+      "description": "Pacman PostTransaction hook re-verifying greeter permissions and udev/uinput rules after hyprland/quickshell/greetd upgrades."
+    },
+    {
+      "id": "pacman-reticle-sync-bin",
+      "source": "scripts/reticle-pacman-hook",
+      "target": "/usr/local/bin/reticle-pacman-hook",
+      "mode": "managed",
+      "file_mode": "0755",
+      "requires_root": true,
+      "reload": "none",
+      "description": "Non-interactive root helper executed by 99-reticle-sync.hook."
     }
   ]
 }

@@ -157,7 +157,7 @@ def scan_cursor_themes() -> list[str]:
 
 
 def gsettings_get(key: str) -> str | None:
-    if not shutil.which("gsettings"):
+    if not shutil.which("gsettings") or not os.environ.get("DBUS_SESSION_BUS_ADDRESS", "").strip():
         return None
     rc, out, _ = run_cmd(
         ["gsettings", "get", "org.gnome.desktop.interface", key],
@@ -202,6 +202,8 @@ def resolve_config(
         gs_theme = gsettings_get("cursor-theme")
         if gs_theme:
             cursor_theme = gs_theme.strip()
+    if not cursor_theme and "Bibata-Modern-Ice" in scan_cursor_themes():
+        cursor_theme = "Bibata-Modern-Ice"
 
     high_contrast = as_bool(
         a11y.get("highContrastBorders"),
@@ -339,7 +341,10 @@ def write_a11y_lua(cfg: dict[str, Any]) -> Path:
 
 
 def apply_hyprland_live(cfg: dict[str, Any]) -> None:
-    if not shutil.which("hyprctl") or not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+    if not shutil.which("hyprctl"):
+        return
+    if not os.environ.get("WAYLAND_DISPLAY", "").strip() or not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "").strip():
+        sys.stderr.write("INFO  a11y_apply: hyprctl live update deferred to first graphical login\n")
         return
 
     cfg_dir = hypr_config_dir()
@@ -395,6 +400,9 @@ def apply_hyprland_live(cfg: dict[str, Any]) -> None:
 
 def apply_gsettings_live(cfg: dict[str, Any]) -> None:
     if not shutil.which("gsettings"):
+        return
+    if not os.environ.get("DBUS_SESSION_BUS_ADDRESS", "").strip():
+        sys.stderr.write("INFO  a11y_apply: gsettings deferred to first graphical login (no DBUS_SESSION_BUS_ADDRESS)\n")
         return
 
     schema = "org.gnome.desktop.interface"
@@ -469,7 +477,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="a11y_apply.py",
         description="Reticle Shell Accessibility & Ergonomics manager",
     )
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command")
 
     sub.add_parser("status", help="Inspect cursor themes and accessibility configuration")
 
@@ -480,13 +488,15 @@ def main(argv: list[str] | None = None) -> int:
     p_apply.add_argument("payload", nargs="?", default=None, help="JSON string or '-' for stdin")
 
     args = parser.parse_args(argv)
+    cmd = args.command or "apply"
+    payload = getattr(args, "payload", None)
     try:
-        if args.command == "status":
+        if cmd == "status":
             return cmd_status()
-        if args.command == "write-lua":
-            return cmd_write_lua(args.payload)
-        if args.command == "apply":
-            return cmd_apply(args.payload)
+        if cmd == "write-lua":
+            return cmd_write_lua(payload)
+        if cmd == "apply":
+            return cmd_apply(payload)
     except (ValueError, json.JSONDecodeError, OSError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return 1

@@ -15,24 +15,7 @@ end
 local home = os.getenv("HOME") or ""
 local binDir = home .. "/.local/bin"
 
--- =============================================================================
--- 0. LAYER BLUR RULE FOR BUILT-IN EMOJI PICKER OVERLAY
--- =============================================================================
-hl.layer_rule({
-    name = "reticle-emoji-blur",
-    match = { namespace = "^reticle-emoji$" },
-    blur = true,
-    ignore_alpha = 0.2,
-    no_anim = true,
-})
-
-hl.layer_rule({
-    name = "reticle-stylus-menu-blur",
-    match = { namespace = "^reticle-stylus-menu$" },
-    blur = true,
-    ignore_alpha = 0.2,
-    no_anim = true,
-})
+-- Layer blur rules for emoji & stylus overlays live canonically in reticle-layers.lua.
 
 -- =============================================================================
 -- 1. UNBIND COLLIDING DEFAULTS FROM EARLIER CONFIGS

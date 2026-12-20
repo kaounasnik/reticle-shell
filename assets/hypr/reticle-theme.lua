@@ -50,48 +50,7 @@ hl.config({
     },
 })
 
--- Reticle Shell Quickshell layer rules:
--- Disable compositor animations on QML-animated surfaces so Hyprland never fights QML GPU transforms,
--- and use Hyprland's hardware compositor blur (2 passes + new_optimizations) for obsidian glass overlays.
-local reticleGlassLayers = {
-    { name = "reticle-layer-control-center",     ns = "^reticle-control-center$",     ignore_alpha = 0.2 },
-    { name = "reticle-layer-launcher",           ns = "^reticle-launcher$",           ignore_alpha = 0.2 },
-    { name = "reticle-layer-wallpaper-carousel", ns = "^reticle-wallpaper-carousel$", ignore_alpha = 0.2 },
-    { name = "reticle-layer-clipboard",          ns = "^reticle-clipboard$",          ignore_alpha = 0.2 },
-    { name = "reticle-layer-screenshot-hud",     ns = "^reticle-screenshot-hud$",     ignore_alpha = 0.2 },
-    { name = "reticle-layer-screenshot-preview", ns = "^reticle-screenshot-preview$", ignore_alpha = 0.2 },
-    { name = "reticle-layer-emoji",              ns = "^reticle-emoji$",              ignore_alpha = 0.2 },
-    { name = "reticle-layer-touch-osk",          ns = "^reticle-touch-osk$",          ignore_alpha = 0.2 },
-    { name = "reticle-layer-power-overlay",      ns = "^reticle-power-overlay$",      ignore_alpha = 0.0 },
-    { name = "reticle-layer-polkit-prompt",      ns = "^reticle-polkit-prompt$",      ignore_alpha = 0.0 },
-}
-
-for _, rule in ipairs(reticleGlassLayers) do
-    hl.layer_rule({
-        name = rule.name,
-        match = { namespace = rule.ns },
-        blur = true,
-        ignore_alpha = rule.ignore_alpha,
-        no_anim = true,
-    })
-end
-
-local reticleOpaqueLayers = {
-    { name = "reticle-layer-island",             ns = "^reticle-island$" },
-    { name = "reticle-layer-brightness-overlay", ns = "^reticle-brightness-overlay$" },
-    { name = "reticle-layer-screensaver",        ns = "^reticle-screensaver$" },
-    { name = "reticle-layer-wallpaper",          ns = "^reticle-wallpaper$" },
-    { name = "reticle-layer-home-pill",          ns = "^reticle-home-pill$" },
-}
-
-for _, rule in ipairs(reticleOpaqueLayers) do
-    hl.layer_rule({
-        name = rule.name,
-        match = { namespace = rule.ns },
-        blur = false,
-        no_anim = true,
-    })
-end
+-- Reticle Shell layer & window rules are canonically managed in reticle-layers.lua.
 
 -- Source live wallpaper/mode border accent snippet written by theme_apply.py
 pcall(require, "reticle-theme-colors")

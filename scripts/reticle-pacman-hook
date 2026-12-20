@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Reticle Shell — Non-interactive Pacman Post-Transaction System Verifier
+# Re-verifies /usr/share/reticle-greeter permissions, greetd configs, tmpfiles,
+# and udev/uinput rules after hyprland/quickshell/greetd upgrades.
+# Never modifies or clobbers user home configs.
+
+if [[ -d /usr/share/reticle-greeter ]]; then
+    find /usr/share/reticle-greeter -type d -exec chmod 0755 {} +
+    find /usr/share/reticle-greeter -type f -exec chmod 0644 {} +
+    if [[ -d /usr/share/reticle-greeter/scripts ]]; then
+        find /usr/share/reticle-greeter/scripts -type f \( -name '*.py' -o -name '*.sh' \) -exec chmod 0755 {} +
+    fi
+fi
+
+for f in /etc/greetd/config.toml /etc/greetd/hyprland-greeter.conf /etc/greetd/environments; do
+    if [[ -f "$f" ]]; then
+        chmod 0644 "$f"
+    fi
+done
+
+if [[ -f /etc/tmpfiles.d/reticle-greeter.conf ]] && command -v systemd-tmpfiles >/dev/null 2>&1; then
+    chmod 0644 /etc/tmpfiles.d/reticle-greeter.conf
+    systemd-tmpfiles --create /etc/tmpfiles.d/reticle-greeter.conf >/dev/null 2>&1 || true
+fi
+
+if [[ -f /etc/modules-load.d/uinput.conf ]]; then
+    chmod 0644 /etc/modules-load.d/uinput.conf
+fi
+
+udev_touched=0
+for rule in /etc/udev/rules.d/99-reticle-input.rules /etc/udev/rules.d/99-reticle-battery-thresholds.rules; do
+    if [[ -f "$rule" ]]; then
+        chmod 0644 "$rule"
+        udev_touched=1
+    fi
+done
+
+if [[ "$udev_touched" -eq 1 ]] && command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload-rules >/dev/null 2>&1 || true
+    udevadm trigger --subsystem-match=misc --sysname-match=uinput >/dev/null 2>&1 || true
+    udevadm trigger --subsystem-match=power_supply >/dev/null 2>&1 || true
+fi
+
+exit 0

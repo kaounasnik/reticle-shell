@@ -8,6 +8,12 @@ CONFIG_BASE="${XDG_CONFIG_HOME:-$HOME/.config}"
 CONFIG_DIR="${CONFIG_BASE}/reticle"
 SCALE_ENV_FILE="${CONFIG_DIR}/scale.env"
 SETTINGS_JSON_FILE="${CONFIG_DIR}/settings.json"
+FIRST_LOGIN_FLAG="${CONFIG_DIR}/.first-login-pending"
+
+case ":${PATH}:" in
+    *":${HOME}/.local/bin:"*) ;;
+    *) export PATH="${HOME}/.local/bin:${PATH}" ;;
+esac
 
 DO_RELOAD=0
 REOPEN_SETTINGS=0
@@ -498,7 +504,45 @@ if [[ "$DO_RELOAD" -eq 1 ]]; then
     exit 0
 fi
 
+# Phase 11: First-Login Graphical Bootstrap
+# When install.sh ran in a bare TTY without Wayland/D-Bus, ~/.config/reticle/.first-login-pending
+# triggers a one-time graphical bootstrap inside the live Hyprland + D-Bus session.
+run_first_login_bootstrap() {
+    [[ -f "$FIRST_LOGIN_FLAG" ]] || return 0
+    [[ -n "${WAYLAND_DISPLAY:-}" && -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] || return 0
+    command -v python3 >/dev/null 2>&1 || return 0
+
+    local self_dir scripts_dir=""
+    self_dir="$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")"
+    if [[ -d "${self_dir}/../quickshell/reticle/scripts" ]]; then
+        scripts_dir="${self_dir}/../quickshell/reticle/scripts"
+    elif [[ -d "${CONFIG_BASE}/quickshell/reticle/scripts" ]]; then
+        scripts_dir="${CONFIG_BASE}/quickshell/reticle/scripts"
+    else
+        return 0
+    fi
+
+    if [[ -f "${scripts_dir}/theme_apply.py" ]]; then
+        python3 "${scripts_dir}/theme_apply.py" --mode dark >/dev/null 2>&1 || true
+    fi
+    if [[ -f "${scripts_dir}/a11y_apply.py" ]]; then
+        python3 "${scripts_dir}/a11y_apply.py" apply >/dev/null 2>&1 || true
+    fi
+    if [[ -f "${scripts_dir}/input_manager.py" ]]; then
+        python3 "${scripts_dir}/input_manager.py" apply >/dev/null 2>&1 || true
+    fi
+    if [[ ! -f "${CONFIG_BASE}/hypr/reticle-keyboard.lua" && -f "${scripts_dir}/keyboard_layouts.py" ]]; then
+        python3 "${scripts_dir}/keyboard_layouts.py" apply '{"layouts":[{"layout":"us","variant":""}],"toggleOption":""}' >/dev/null 2>&1 || true
+    fi
+    if command -v hyprctl >/dev/null 2>&1; then
+        hyprctl reload >/dev/null 2>&1 || true
+    fi
+
+    rm -f "$FIRST_LOGIN_FLAG" 2>/dev/null || true
+}
+
 # Non-reload invocation (e.g. Hyprland autostart or manual launch)
+run_first_login_bootstrap
 spawn_session_daemons_async
 
 if [[ "$REOPEN_SETTINGS" -eq 1 ]]; then

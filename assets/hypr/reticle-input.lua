@@ -1,10 +1,11 @@
 -- Managed by Reticle Settings — Input & Pointer
--- Default Hyprland 0.57.2+ Lua template; overwritten by input_manager.py.
+-- Hardware-agnostic Hyprland 0.57.2+ Lua default template; auto-populated with
+-- detected touchpad and stylus devices on first login by input_manager.py.
 
 hl.config({
     input = {
-        kb_layout = "us,gr",
-        kb_options = "grp:ctrl_space_toggle",
+        kb_layout = "us",
+        kb_options = "grp:alt_shift_toggle",
         repeat_rate = 25,
         repeat_delay = 600,
         numlock_by_default = false,
@@ -22,10 +23,6 @@ hl.config({
         middle_click_paste = false,
     },
 })
-
-hl.device({ name = "syna8017:00-06cb:ceb2-touchpad", sensitivity = 0.0 })
-
-hl.device({ name = "wacom-hid-5308-pen", output = "eDP-1", left_handed = false })
 
 hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
 hl.gesture({ fingers = 3, direction = "up", action = "fullscreen" })

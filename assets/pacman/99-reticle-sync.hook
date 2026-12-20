@@ -1,0 +1,13 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = hyprland
+Target = quickshell
+Target = quickshell-git
+Target = greetd
+
+[Action]
+Description = Re-verifying Reticle Shell greeter permissions and udev/uinput rules...
+When = PostTransaction
+Exec = /usr/local/bin/reticle-pacman-hook

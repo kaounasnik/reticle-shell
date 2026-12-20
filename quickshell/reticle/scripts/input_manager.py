@@ -104,6 +104,8 @@ def _atomic_write_text(target: Path, content: str) -> None:
 def _run_hyprctl(args: list[str], timeout: float = 3.0) -> tuple[int, str, str]:
     if not shutil.which("hyprctl"):
         return 127, "", "hyprctl not found"
+    if not os.environ.get("WAYLAND_DISPLAY", "").strip() or not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "").strip():
+        return 1, "", "deferred to first graphical login"
     try:
         proc = subprocess.run(
             ["hyprctl", *args],

@@ -1,0 +1,1044 @@
+#!/usr/bin/env python3
+"""Reticle Shell — Post-Install & Live Session Self-Check Script (Phase 11).
+
+Standalone Python 3 diagnostic tool (stdlib only) verifying packages, toolchain,
+system services, greetd/greeter permissions, input/uinput/udev provisioning,
+manifest/symlink/syntax/ownership hygiene, theme engine propagation, and live
+Hyprland + Quickshell runtime health.
+
+Usage:
+  reticle-doctor                  # Auto-detect --live vs --post-install
+  reticle-doctor --post-install   # TTY-safe checks right after install.sh
+  reticle-doctor --live           # Full runtime checks inside Hyprland
+  reticle-doctor --json           # Compact JSON output
+"""
+
+from __future__ import annotations
+
+import argparse
+import grp
+import importlib.util
+import json
+import os
+import pwd
+import py_compile
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+MANIFEST_PATH = REPO_ROOT / "assets" / "INSTALL_MANIFEST.json"
+EXPECTED_UINPUT_RULE = (
+    'KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", GROUP="input", OPTIONS+="static_node=uinput"'
+)
+
+
+@dataclass
+class CheckResult:
+    suite: str
+    name: str
+    status: str  # PASS, WARN, FAIL, SKIP
+    detail: str
+    fix: str = ""
+
+
+class Doctor:
+    def __init__(self, mode: str) -> None:
+        self.mode = mode  # "live" or "post-install"
+        self.home = Path.home()
+        self.user = pwd.getpwuid(os.getuid()).pw_name
+        self.results: list[CheckResult] = []
+
+    def add(self, suite: str, name: str, status: str, detail: str, fix: str = "") -> None:
+        self.results.append(CheckResult(suite=suite, name=name, status=status, detail=detail, fix=fix))
+
+    @staticmethod
+    def run_cmd(cmd: list[str], timeout: float = 4.0) -> tuple[int, str, str]:
+        try:
+            proc = subprocess.run(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+            return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
+        except (OSError, subprocess.SubprocessError) as exc:
+            return 1, "", str(exc)
+
+    # =========================================================================
+    # SUITE 1: PACKAGES & TOOLCHAIN
+    # =========================================================================
+    def check_packages_and_toolchain(self) -> None:
+        suite = "PACKAGES & TOOLCHAIN"
+
+        # Core CLI binaries
+        required_bins = [
+            ("Hyprland", "sudo pacman -S --needed hyprland"),
+            ("start-hyprland", "sudo pacman -S --needed hyprland"),
+            ("matugen", "sudo pacman -S --needed matugen"),
+            ("ffmpeg", "sudo pacman -S --needed ffmpeg"),
+            ("wf-recorder", "sudo pacman -S --needed wf-recorder"),
+            ("grim", "sudo pacman -S --needed grim"),
+            ("slurp", "sudo pacman -S --needed slurp"),
+            ("satty", "sudo pacman -S --needed satty"),
+            ("hyprpicker", "sudo pacman -S --needed hyprpicker"),
+            ("wl-copy", "sudo pacman -S --needed wl-clipboard"),
+            ("cliphist", "sudo pacman -S --needed cliphist"),
+            ("jq", "sudo pacman -S --needed jq"),
+            ("tesseract", "sudo pacman -S --needed tesseract"),
+            ("zbarimg", "sudo pacman -S --needed zbar"),
+            ("fortune", "sudo pacman -S --needed fortune-mod"),
+            ("playerctl", "sudo pacman -S --needed playerctl"),
+            ("brightnessctl", "sudo pacman -S --needed brightnessctl"),
+            ("notify-send", "sudo pacman -S --needed libnotify"),
+            ("blueman-manager", "sudo pacman -S --needed blueman"),
+            ("hypridle", "sudo pacman -S --needed hypridle"),
+            ("hyprsunset", "sudo pacman -S --needed hyprsunset"),
+            ("wpctl", "sudo pacman -S --needed wireplumber"),
+            ("nmcli", "sudo pacman -S --needed networkmanager"),
+            ("bluetoothctl", "sudo pacman -S --needed bluez-utils"),
+        ]
+        missing_bins: list[str] = []
+        missing_fixes: list[str] = []
+        for bin_name, fix_cmd in required_bins:
+            if not shutil.which(bin_name):
+                missing_bins.append(bin_name)
+                if fix_cmd not in missing_fixes:
+                    missing_fixes.append(fix_cmd)
+        if not missing_bins:
+            self.add(suite, "Core CLI binaries", "PASS", f"All {len(required_bins)} binaries present in PATH")
+        else:
+            self.add(
+                suite,
+                "Core CLI binaries",
+                "FAIL",
+                f"Missing: {', '.join(missing_bins)}",
+                fix="Run ./install.sh (or install missing packages via pacman)",
+            )
+
+        # qs + package owner check (warn if noctalia-qs owns /usr/bin/qs)
+        qs_path = shutil.which("qs")
+        if not qs_path:
+            self.add(suite, "Quickshell (qs)", "FAIL", "qs binary not found in PATH", fix="sudo pacman -S --needed quickshell")
+        else:
+            owner = ""
+            if shutil.which("pacman"):
+                rc, out, _ = self.run_cmd(["pacman", "-Qoq", os.path.realpath(qs_path)])
+                if rc == 0:
+                    owner = out.strip()
+            if owner == "noctalia-qs":
+                self.add(
+                    suite,
+                    "Quickshell (qs)",
+                    "WARN",
+                    f"{qs_path} is owned by noctalia-qs (expected vanilla quickshell)",
+                    fix="Run ./install.sh or replace noctalia-qs with quickshell",
+                )
+            elif owner:
+                self.add(suite, "Quickshell (qs)", "PASS", f"{qs_path} (package: {owner})")
+            else:
+                self.add(suite, "Quickshell (qs)", "PASS", f"{qs_path}")
+
+        # Wallpaper daemon (awww or swww)
+        wp_bin = shutil.which("awww") or shutil.which("swww")
+        wp_daemon = shutil.which("awww-daemon") or shutil.which("swww-daemon")
+        if wp_bin and wp_daemon:
+            self.add(suite, "Wallpaper daemon (awww/swww)", "PASS", f"{Path(wp_bin).name} + {Path(wp_daemon).name}")
+        else:
+            self.add(
+                suite,
+                "Wallpaper daemon (awww/swww)",
+                "FAIL",
+                "Neither awww nor swww daemon found",
+                fix="sudo pacman -S --needed awww (or swww)",
+            )
+
+        # ImageMagick (magick or convert)
+        magick_bin = shutil.which("magick") or shutil.which("convert")
+        if magick_bin:
+            self.add(suite, "ImageMagick", "PASS", Path(magick_bin).name)
+        else:
+            self.add(suite, "ImageMagick", "FAIL", "magick/convert not found", fix="sudo pacman -S --needed imagemagick")
+
+        # Qt6 Multimedia FFmpeg plugin
+        qt_ffmpeg_plugin = Path("/usr/lib/qt6/plugins/multimedia/libffmpegmediaplugin.so")
+        if qt_ffmpeg_plugin.is_file():
+            self.add(suite, "qt6-multimedia-ffmpeg plugin", "PASS", str(qt_ffmpeg_plugin))
+        else:
+            self.add(
+                suite,
+                "qt6-multimedia-ffmpeg plugin",
+                "FAIL",
+                f"Missing {qt_ffmpeg_plugin}",
+                fix="sudo pacman -S --needed qt6-multimedia qt6-multimedia-ffmpeg",
+            )
+
+        # Tesseract language packs (eng + ell)
+        tess_missing = [
+            lang
+            for lang in ("eng", "ell")
+            if not Path(f"/usr/share/tessdata/{lang}.traineddata").is_file()
+        ]
+        if not tess_missing:
+            self.add(suite, "Tesseract OCR tessdata (eng+ell)", "PASS", "eng.traineddata & ell.traineddata present")
+        else:
+            pkgs = " ".join(f"tesseract-data-{l}" for l in tess_missing)
+            self.add(
+                suite,
+                "Tesseract OCR tessdata (eng+ell)",
+                "WARN",
+                f"Missing tessdata: {', '.join(tess_missing)}",
+                fix=f"sudo pacman -S --needed {pkgs}",
+            )
+
+        # Python 3 module imports
+        py_mods = [
+            ("evdev", "python-evdev"),
+            ("dbus", "python-dbus"),
+            ("gi", "python-gobject"),
+            ("PIL", "python-pillow"),
+        ]
+        missing_py = [pkg for mod, pkg in py_mods if importlib.util.find_spec(mod) is None]
+        if not missing_py:
+            self.add(suite, "Python 3 bindings", "PASS", "evdev, dbus, gi, PIL importable")
+        else:
+            self.add(
+                suite,
+                "Python 3 bindings",
+                "FAIL",
+                f"Missing Python packages: {', '.join(missing_py)}",
+                fix=f"sudo pacman -S --needed {' '.join(missing_py)}",
+            )
+
+        # Compiled Wayland OSK focus helper
+        osk_bin = self.home / ".local" / "bin" / "reticle-osk-focus"
+        if osk_bin.is_file() and os.access(osk_bin, os.X_OK):
+            self.add(suite, "OSK focus C helper", "PASS", str(osk_bin))
+        else:
+            self.add(
+                suite,
+                "OSK focus C helper",
+                "FAIL",
+                f"Missing or non-executable: {osk_bin}",
+                fix="Run ./scripts/reticle-sync-configs --install (requires gcc, pkgconf, wayland)",
+            )
+
+        # Bibata-Modern-Ice cursor theme
+        bibata_candidates = [
+            Path("/usr/share/icons/Bibata-Modern-Ice"),
+            self.home / ".local" / "share" / "icons" / "Bibata-Modern-Ice",
+            self.home / ".icons" / "Bibata-Modern-Ice",
+        ]
+        bibata_found = next((p for p in bibata_candidates if (p / "cursors").is_dir()), None)
+        if bibata_found:
+            self.add(suite, "Bibata-Modern-Ice cursor", "PASS", str(bibata_found))
+        else:
+            self.add(
+                suite,
+                "Bibata-Modern-Ice cursor",
+                "WARN",
+                "Bibata-Modern-Ice cursor theme not installed",
+                fix="sudo pacman -S --needed bibata-cursor-theme",
+            )
+
+        # JetBrainsMono Nerd Font (or installed Nerd Font fallback)
+        if shutil.which("fc-list"):
+            rc, out, _ = self.run_cmd(["fc-list", ":", "family"])
+            families = {line.strip() for line in out.splitlines() if line.strip()} if rc == 0 else set()
+            jb = [f for f in families if "jetbrainsmono" in f.lower() and "nerd" in f.lower()]
+            any_nerd = sorted(f for f in families if "nerd font" in f.lower())
+            if jb:
+                self.add(suite, "Nerd Font", "PASS", sorted(jb)[0])
+            elif any_nerd:
+                self.add(suite, "Nerd Font", "PASS", f"Fallback Nerd Font installed ({any_nerd[0]})")
+            else:
+                self.add(
+                    suite,
+                    "Nerd Font",
+                    "WARN",
+                    "No Nerd Font detected via fc-list",
+                    fix="sudo pacman -S --needed ttf-jetbrains-mono-nerd && fc-cache -f",
+                )
+        else:
+            self.add(suite, "Nerd Font", "WARN", "fc-list not found", fix="sudo pacman -S --needed fontconfig")
+
+    # =========================================================================
+    # SUITE 2: SYSTEM SERVICES & GREETER
+    # =========================================================================
+    @staticmethod
+    def _is_world_readable(path: Path) -> bool:
+        """Check whether an unprivileged user like 'greeter' can traverse parents and read path."""
+        try:
+            cur = path.resolve()
+        except OSError:
+            return False
+        if not cur.is_file():
+            return False
+        try:
+            if not (cur.stat().st_mode & stat.S_IROTH):
+                return False
+            for parent in cur.parents:
+                if not (parent.stat().st_mode & stat.S_IXOTH):
+                    return False
+            return True
+        except OSError:
+            return False
+
+    def check_system_services_and_greeter(self) -> None:
+        suite = "SYSTEM SERVICES & GREETER"
+
+        if shutil.which("systemctl"):
+            rc, out, _ = self.run_cmd(["systemctl", "is-enabled", "greetd.service"])
+            if rc == 0 and out.strip() == "enabled":
+                self.add(suite, "greetd.service enabled", "PASS", "enabled")
+            else:
+                self.add(
+                    suite,
+                    "greetd.service enabled",
+                    "FAIL",
+                    f"State: {out or 'disabled/missing'}",
+                    fix="sudo systemctl enable --force greetd.service",
+                )
+
+            conflicting = []
+            for dm in ("sddm.service", "gdm.service", "lightdm.service", "ly.service", "plasmalogin.service"):
+                rc_dm, out_dm, _ = self.run_cmd(["systemctl", "is-enabled", dm])
+                if rc_dm == 0 and out_dm.strip() == "enabled":
+                    conflicting.append(dm)
+            if not conflicting:
+                self.add(suite, "No conflicting display manager", "PASS", "No other DM enabled")
+            else:
+                self.add(
+                    suite,
+                    "No conflicting display manager",
+                    "FAIL",
+                    f"Conflicting DM enabled: {', '.join(conflicting)}",
+                    fix=f"sudo systemctl disable {' '.join(conflicting)}",
+                )
+        else:
+            self.add(suite, "systemctl", "WARN", "systemctl not available")
+
+        # /etc/greetd/config.toml
+        greetd_cfg = Path("/etc/greetd/config.toml")
+        if greetd_cfg.is_file():
+            txt = greetd_cfg.read_text(encoding="utf-8", errors="replace")
+            if "start-hyprland" in txt and "/etc/greetd/hyprland-greeter.conf" in txt:
+                self.add(suite, "/etc/greetd/config.toml", "PASS", "Uses start-hyprland with hyprland-greeter.conf")
+            else:
+                self.add(
+                    suite,
+                    "/etc/greetd/config.toml",
+                    "FAIL",
+                    "Missing start-hyprland or hyprland-greeter.conf command",
+                    fix="sudo ./scripts/reticle-sync-configs --install-system",
+                )
+        else:
+            self.add(
+                suite,
+                "/etc/greetd/config.toml",
+                "FAIL",
+                "File missing",
+                fix="sudo ./scripts/reticle-sync-configs --install-system",
+            )
+
+        # /etc/greetd/environments
+        greetd_env = Path("/etc/greetd/environments")
+        if greetd_env.is_file() and greetd_env.read_text(encoding="utf-8", errors="replace").strip():
+            first_line = greetd_env.read_text(encoding="utf-8", errors="replace").strip().splitlines()[0]
+            self.add(suite, "/etc/greetd/environments", "PASS", f"Present ({first_line})")
+        else:
+            self.add(
+                suite,
+                "/etc/greetd/environments",
+                "FAIL",
+                "Missing or empty /etc/greetd/environments",
+                fix="sudo ./scripts/reticle-sync-configs --install-system",
+            )
+
+        # Greeter read permissions on shell.qml & hyprland-greeter.conf
+        greeter_shell = Path("/usr/share/reticle-greeter/shell.qml")
+        greeter_hypr = Path("/etc/greetd/hyprland-greeter.conf")
+        shell_ok = self._is_world_readable(greeter_shell)
+        hypr_ok = self._is_world_readable(greeter_hypr)
+        if shell_ok and hypr_ok:
+            self.add(suite, "Greeter file permissions", "PASS", "shell.qml & hyprland-greeter.conf readable by greeter")
+        else:
+            bad = []
+            if not shell_ok:
+                bad.append(str(greeter_shell))
+            if not hypr_ok:
+                bad.append(str(greeter_hypr))
+            self.add(
+                suite,
+                "Greeter file permissions",
+                "FAIL",
+                f"Not readable by greeter user: {', '.join(bad)}",
+                fix="sudo ./scripts/reticle-sync-configs --install-system",
+            )
+
+        # iio-sensor-proxy & power-profiles-daemon active
+        if shutil.which("systemctl"):
+            for svc in ("iio-sensor-proxy", "power-profiles-daemon"):
+                rc, out, _ = self.run_cmd(["systemctl", "is-active", svc])
+                if rc == 0 and out.strip() == "active":
+                    self.add(suite, f"{svc}.service", "PASS", "active")
+                else:
+                    self.add(
+                        suite,
+                        f"{svc}.service",
+                        "WARN",
+                        f"Not active ({out or 'inactive'})",
+                        fix=f"sudo systemctl enable --now {svc}.service",
+                    )
+
+        # Pacman post-transaction sync hook
+        hook_path = Path("/etc/pacman.d/hooks/99-reticle-sync.hook")
+        hook_bin = Path("/usr/local/bin/reticle-pacman-hook")
+        if hook_path.is_file() and hook_bin.is_file() and os.access(hook_bin, os.X_OK):
+            self.add(suite, "Pacman sync hook", "PASS", str(hook_path))
+        else:
+            self.add(
+                suite,
+                "Pacman sync hook",
+                "WARN",
+                f"Not yet installed ({hook_path})",
+                fix="sudo ./scripts/reticle-sync-configs --install-system",
+            )
+
+    # =========================================================================
+    # SUITE 3: INPUT, UINPUT & HARDWARE
+    # =========================================================================
+    def check_input_and_hardware(self) -> None:
+        suite = "INPUT, UINPUT & HARDWARE"
+
+        # input group membership
+        in_etc_group = False
+        input_gid: int | None = None
+        try:
+            gr = grp.getgrnam("input")
+            input_gid = gr.gr_gid
+            user_gid = pwd.getpwnam(self.user).pw_gid
+            in_etc_group = (self.user in gr.gr_mem) or (user_gid == input_gid)
+        except KeyError:
+            pass
+
+        in_live_groups = (input_gid is not None) and (input_gid in os.getgroups())
+        if not in_etc_group:
+            self.add(
+                suite,
+                "User in input group",
+                "FAIL",
+                f"{self.user} is not a member of /etc/group 'input'",
+                fix=f"sudo usermod -aG input {self.user} (then reboot)",
+            )
+        elif self.mode == "live" and not in_live_groups:
+            self.add(
+                suite,
+                "User in input group",
+                "WARN",
+                f"{self.user} is in /etc/group 'input' but not yet active in current session",
+                fix="Reboot or log out and back in so the 'input' group takes effect",
+            )
+        else:
+            note = "active in session" if in_live_groups else "configured in /etc/group (active after reboot)"
+            self.add(suite, "User in input group", "PASS", f"{self.user} ({note})")
+
+        # /etc/modules-load.d/uinput.conf
+        mod_file = Path("/etc/modules-load.d/uinput.conf")
+        if mod_file.is_file() and mod_file.read_text(encoding="utf-8", errors="replace").strip() == "uinput":
+            self.add(suite, "/etc/modules-load.d/uinput.conf", "PASS", 'Contains "uinput"')
+        else:
+            self.add(
+                suite,
+                "/etc/modules-load.d/uinput.conf",
+                "FAIL",
+                "Missing or invalid uinput.conf",
+                fix="sudo ./scripts/reticle-sync-configs --install-system",
+            )
+
+        # /etc/udev/rules.d/99-reticle-input.rules
+        udev_input = Path("/etc/udev/rules.d/99-reticle-input.rules")
+        if udev_input.is_file() and udev_input.read_text(encoding="utf-8", errors="replace").strip() == EXPECTED_UINPUT_RULE:
+            self.add(suite, "99-reticle-input.rules", "PASS", "Exact match")
+        else:
+            self.add(
+                suite,
+                "99-reticle-input.rules",
+                "FAIL",
+                "Missing or mismatched /etc/udev/rules.d/99-reticle-input.rules",
+                fix="sudo ./scripts/reticle-sync-configs --install-system",
+            )
+
+        # /dev/uinput node mode 0660 root:input
+        uinput_dev = Path("/dev/uinput")
+        if uinput_dev.exists():
+            st = uinput_dev.stat()
+            mode_oct = st.st_mode & 0o777
+            gid_ok = (input_gid is not None) and (st.st_gid == input_gid)
+            if st.st_uid == 0 and gid_ok and mode_oct == 0o660:
+                self.add(suite, "/dev/uinput permissions", "PASS", "0660 root:input")
+            else:
+                try:
+                    gname = grp.getgrgid(st.st_gid).gr_name
+                except KeyError:
+                    gname = str(st.st_gid)
+                self.add(
+                    suite,
+                    "/dev/uinput permissions",
+                    "FAIL",
+                    f"Found {oct(mode_oct)} uid={st.st_uid}:{gname} (expected 0660 root:input)",
+                    fix="sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=misc --sysname-match=uinput",
+                )
+        else:
+            self.add(
+                suite,
+                "/dev/uinput permissions",
+                "FAIL",
+                "/dev/uinput does not exist (uinput kernel module not loaded)",
+                fix="sudo modprobe uinput",
+            )
+
+        # Battery threshold udev rule + graceful ThinkPad sysfs check
+        bat_rule = Path("/etc/udev/rules.d/99-reticle-battery-thresholds.rules")
+        if bat_rule.is_file():
+            self.add(suite, "99-reticle-battery-thresholds.rules", "PASS", str(bat_rule))
+        else:
+            self.add(
+                suite,
+                "99-reticle-battery-thresholds.rules",
+                "WARN",
+                "Missing /etc/udev/rules.d/99-reticle-battery-thresholds.rules",
+                fix="sudo ./scripts/reticle-sync-configs --install-system",
+            )
+
+        bat_thresholds = list(Path("/sys/class/power_supply").glob("BAT*/charge_control_end_threshold"))
+        if bat_thresholds:
+            self.add(suite, "Battery charge threshold sysfs", "PASS", str(bat_thresholds[0]))
+        else:
+            self.add(suite, "Battery charge threshold sysfs", "SKIP", "Not supported on this hardware (non-ThinkPad)")
+
+    # =========================================================================
+    # SUITE 4: MANIFEST, BINARIES, SYNTAX & OWNERSHIP
+    # =========================================================================
+    def check_manifest_syntax_and_ownership(self) -> None:
+        suite = "MANIFEST, BINARIES, SYNTAX & OWNERSHIP"
+
+        manifest: dict[str, Any] | None = None
+        if MANIFEST_PATH.is_file():
+            try:
+                manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+                self.add(suite, "INSTALL_MANIFEST.json", "PASS", f"Valid JSON ({len(manifest.get('files', []))} entries)")
+            except (OSError, json.JSONDecodeError) as exc:
+                self.add(suite, "INSTALL_MANIFEST.json", "FAIL", f"Invalid JSON: {exc}")
+        else:
+            self.add(suite, "INSTALL_MANIFEST.json", "FAIL", f"Missing {MANIFEST_PATH}")
+
+        # Verify ~/.local/bin/reticle-* symlinks and ~/.config/quickshell/reticle
+        if manifest:
+            bad_links: list[str] = []
+            checked = 0
+            for entry in manifest.get("files", []):
+                if entry.get("mode") != "symlink":
+                    continue
+                target_raw = entry.get("target", "")
+                if not (target_raw.startswith("~/.local/bin/reticle-") or target_raw == "~/.config/quickshell/reticle"):
+                    continue
+                checked += 1
+                target = Path(os.path.abspath(os.path.expanduser(target_raw)))
+                if not target.is_symlink():
+                    bad_links.append(f"{target.name} (not symlink)")
+                    continue
+                resolved = target.resolve()
+                if not resolved.exists():
+                    bad_links.append(f"{target.name} (broken)")
+                    continue
+                if entry.get("executable") and not os.access(resolved, os.X_OK):
+                    bad_links.append(f"{target.name} (not +x)")
+            if not bad_links:
+                self.add(suite, "Reticle bin & shell symlinks", "PASS", f"All {checked} symlinks valid & executable")
+            else:
+                self.add(
+                    suite,
+                    "Reticle bin & shell symlinks",
+                    "FAIL",
+                    f"Broken/missing: {', '.join(bad_links)}",
+                    fix="./scripts/reticle-sync-configs --install",
+                )
+
+        # Zero root-owned files in ~/.config/reticle/ or ~/.config/hypr/
+        root_owned: list[str] = []
+        for check_dir in (self.home / ".config" / "reticle", self.home / ".config" / "hypr"):
+            if not check_dir.is_dir():
+                continue
+            for p in check_dir.rglob("*"):
+                try:
+                    if p.lstat().st_uid == 0:
+                        root_owned.append(str(p))
+                except OSError:
+                    continue
+        if not root_owned:
+            self.add(suite, "Config file ownership", "PASS", "Zero root-owned files in ~/.config/{reticle,hypr}")
+        else:
+            self.add(
+                suite,
+                "Config file ownership",
+                "FAIL",
+                f"{len(root_owned)} root-owned file(s), e.g. {root_owned[0]}",
+                fix=f"sudo chown -R {self.user}:{self.user} ~/.config/reticle ~/.config/hypr",
+            )
+
+        # luac -p on every ~/.config/hypr/*.lua
+        hypr_dir = self.home / ".config" / "hypr"
+        lua_files = sorted(hypr_dir.glob("*.lua")) if hypr_dir.is_dir() else []
+        if not shutil.which("luac"):
+            self.add(suite, "Hyprland Lua syntax (luac -p)", "WARN", "luac not installed", fix="sudo pacman -S --needed lua")
+        elif not lua_files:
+            self.add(suite, "Hyprland Lua syntax (luac -p)", "FAIL", f"No *.lua files found in {hypr_dir}")
+        else:
+            lua_errs: list[str] = []
+            for lf in lua_files:
+                rc, _, err = self.run_cmd(["luac", "-p", str(lf)])
+                if rc != 0:
+                    lua_errs.append(f"{lf.name}: {err.splitlines()[0] if err else 'syntax error'}")
+            if not lua_errs:
+                self.add(suite, "Hyprland Lua syntax (luac -p)", "PASS", f"All {len(lua_files)} ~/.config/hypr/*.lua files valid")
+            else:
+                self.add(suite, "Hyprland Lua syntax (luac -p)", "FAIL", "; ".join(lua_errs[:3]))
+
+        # python3 py_compile on every quickshell/reticle/scripts/*.py (using temp cfile so repo stays clean)
+        scripts_dir = REPO_ROOT / "quickshell" / "reticle" / "scripts"
+        py_files = sorted(scripts_dir.glob("*.py")) if scripts_dir.is_dir() else []
+        py_errs: list[str] = []
+        with tempfile.TemporaryDirectory(prefix="reticle-doctor-pyc-") as tmpdir:
+            for pf in py_files:
+                try:
+                    py_compile.compile(str(pf), cfile=str(Path(tmpdir) / f"{pf.stem}.pyc"), doraise=True)
+                except py_compile.PyCompileError as exc:
+                    py_errs.append(f"{pf.name}: {exc.msg}")
+        if not py_errs:
+            self.add(suite, "Python backend syntax", "PASS", f"All {len(py_files)} quickshell/reticle/scripts/*.py compile cleanly")
+        else:
+            self.add(suite, "Python backend syntax", "FAIL", "; ".join(py_errs[:3]))
+
+        # Hyprland layer rules loaded
+        layers_lua = hypr_dir / "reticle-layers.lua"
+        entry_lua = hypr_dir / "hyprland.lua"
+        entry_text = entry_lua.read_text(encoding="utf-8", errors="replace") if entry_lua.is_file() else ""
+        layers_required = bool(
+            re.search(r"""(?:pcall\s*\(\s*require\s*,\s*|require\s*\(\s*)['"]reticle-layers['"]\s*\)""", entry_text)
+        )
+        if layers_lua.is_file() and layers_required:
+            self.add(suite, "Hyprland Reticle layer rules", "PASS", "reticle-layers.lua installed & required by hyprland.lua")
+        else:
+            self.add(
+                suite,
+                "Hyprland Reticle layer rules",
+                "FAIL",
+                "reticle-layers.lua missing or not required in ~/.config/hypr/hyprland.lua",
+                fix="./scripts/reticle-sync-configs --install",
+            )
+
+        # Zero foreign /home/<other-user> paths in live configs
+        home_re = re.compile(r"/home/([A-Za-z0-9._-]+)")
+        allowed_users = {self.user, "user"}
+        live_files_to_scan: list[Path] = []
+        if hypr_dir.is_dir():
+            live_files_to_scan.extend(sorted(hypr_dir.glob("*.lua")))
+        live_files_to_scan.extend([
+            self.home / ".config" / "qt6ct" / "qt6ct.conf",
+            self.home / ".config" / "reticle" / "settings.json",
+            self.home / ".config" / "reticle" / "theme.json",
+            self.home / ".local" / "share" / "applications" / "reticle-center.desktop",
+            self.home / ".local" / "share" / "applications" / "reticle-settings.desktop",
+        ])
+        foreign_hits: list[str] = []
+        for path in live_files_to_scan:
+            if not path.is_file():
+                continue
+            txt = path.read_text(encoding="utf-8", errors="replace")
+            for m in home_re.finditer(txt):
+                found_user = m.group(1)
+                if found_user not in allowed_users:
+                    foreign_hits.append(f"{path.name} (/home/{found_user})")
+                    break
+        if not foreign_hits:
+            self.add(suite, "Zero foreign /home paths", "PASS", f"All live configs scoped cleanly to {self.user}")
+        else:
+            self.add(
+                suite,
+                "Zero foreign /home paths",
+                "FAIL",
+                f"Foreign home path(s): {', '.join(foreign_hits[:4])}",
+                fix="./scripts/reticle-sync-configs --install --force",
+            )
+
+    # =========================================================================
+    # SUITE 5: THEME ENGINE
+    # =========================================================================
+    def check_theme_engine(self) -> None:
+        suite = "THEME ENGINE"
+
+        theme_json = self.home / ".config" / "reticle" / "theme.json"
+        if theme_json.is_file():
+            try:
+                data = json.loads(theme_json.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data.get("mode") and isinstance(data.get("active"), dict):
+                    self.add(suite, "theme.json", "PASS", f"Valid JSON (mode={data.get('mode')}, source={data.get('source', 'unknown')})")
+                else:
+                    self.add(suite, "theme.json", "FAIL", "Missing expected mode/active keys", fix="python3 quickshell/reticle/scripts/theme_apply.py --mode dark")
+            except (OSError, json.JSONDecodeError) as exc:
+                self.add(suite, "theme.json", "FAIL", f"Invalid JSON: {exc}", fix="python3 quickshell/reticle/scripts/theme_apply.py --mode dark")
+        else:
+            self.add(suite, "theme.json", "FAIL", f"Missing {theme_json}", fix="python3 quickshell/reticle/scripts/theme_apply.py --mode dark")
+
+        kdeglobals = self.home / ".config" / "kdeglobals"
+        if kdeglobals.is_file() and "ReticleDynamic" in kdeglobals.read_text(encoding="utf-8", errors="replace"):
+            self.add(suite, "kdeglobals (ReticleDynamic)", "PASS", str(kdeglobals))
+        else:
+            self.add(suite, "kdeglobals (ReticleDynamic)", "FAIL", "Missing or does not reference ReticleDynamic", fix="python3 quickshell/reticle/scripts/theme_apply.py --mode dark")
+
+        dolphinrc = self.home / ".config" / "dolphinrc"
+        if dolphinrc.is_file() and "ColorScheme=ReticleDynamic" in dolphinrc.read_text(encoding="utf-8", errors="replace"):
+            self.add(suite, "dolphinrc (ReticleDynamic)", "PASS", str(dolphinrc))
+        else:
+            self.add(suite, "dolphinrc (ReticleDynamic)", "FAIL", "Missing or lacks ColorScheme=ReticleDynamic", fix="python3 quickshell/reticle/scripts/theme_apply.py --mode dark")
+
+        qt6ct_conf = self.home / ".config" / "qt6ct" / "qt6ct.conf"
+        expected_prefix = f"color_scheme_path={self.home}/.config/qt6ct/colors/reticle.conf"
+        if qt6ct_conf.is_file():
+            qtxt = qt6ct_conf.read_text(encoding="utf-8", errors="replace")
+            if expected_prefix in qtxt and "__HOME__" not in qtxt:
+                self.add(suite, "qt6ct.conf", "PASS", "Valid color_scheme_path matching user home")
+            else:
+                self.add(
+                    suite,
+                    "qt6ct.conf",
+                    "FAIL",
+                    "qt6ct.conf color_scheme_path mismatch or unexpanded __HOME__",
+                    fix="python3 quickshell/reticle/scripts/theme_apply.py --mode dark",
+                )
+        else:
+            self.add(suite, "qt6ct.conf", "FAIL", f"Missing {qt6ct_conf}", fix="python3 quickshell/reticle/scripts/theme_apply.py --mode dark")
+
+        gtk_missing: list[str] = []
+        for ver in ("gtk-3.0", "gtk-4.0"):
+            for fname in ("colors.css", "settings.ini"):
+                if not (self.home / ".config" / ver / fname).is_file():
+                    gtk_missing.append(f"{ver}/{fname}")
+        if not gtk_missing:
+            self.add(suite, "GTK 3/4 theme files", "PASS", "colors.css & settings.ini present for gtk-3.0 & gtk-4.0")
+        else:
+            self.add(
+                suite,
+                "GTK 3/4 theme files",
+                "FAIL",
+                f"Missing: {', '.join(gtk_missing)}",
+                fix="python3 quickshell/reticle/scripts/theme_apply.py --mode dark",
+            )
+
+    # =========================================================================
+    # SUITE 6: LIVE SESSION (--live only)
+    # =========================================================================
+    @staticmethod
+    def _scan_proc_cmdlines() -> list[tuple[int, str, list[str]]]:
+        procs: list[tuple[int, str, list[str]]] = []
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            pid = int(entry.name)
+            try:
+                comm = (entry / "comm").read_text(encoding="utf-8", errors="replace").strip()
+                raw_cmd = (entry / "cmdline").read_bytes()
+                args = [a.decode("utf-8", errors="replace") for a in raw_cmd.split(b"\x00") if a]
+                procs.append((pid, comm, args))
+            except OSError:
+                continue
+        return procs
+
+    @staticmethod
+    def _has_touch_or_stylus_hardware() -> tuple[bool, bool]:
+        has_touch = False
+        has_stylus = False
+        try:
+            txt = Path("/proc/bus/input/devices").read_text(encoding="utf-8", errors="replace")
+            for block in txt.split("\n\n"):
+                low = block.lower()
+                if "touchscreen" in low or "wacom" in low or "finger" in low:
+                    has_touch = True
+                if "pen" in low or "stylus" in low or "wacom" in low:
+                    has_stylus = True
+        except OSError:
+            pass
+        return has_touch, has_stylus
+
+    def check_live_session(self) -> None:
+        suite = "LIVE SESSION"
+
+        if self.mode != "live":
+            for label in (
+                "hyprctl configerrors",
+                "qs -c reticle process",
+                "org.freedesktop.Notifications",
+                "Reticle background daemons",
+                "Quickshell log health",
+                "First-login bootstrap state",
+            ):
+                self.add(suite, label, "SKIP", "Skipped in --post-install mode (run --live after reboot)")
+            return
+
+        # 1. hyprctl configerrors empty
+        if shutil.which("hyprctl") and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+            rc, out, err = self.run_cmd(["hyprctl", "configerrors"])
+            cleaned = (out or "").strip()
+            if rc == 0 and not cleaned:
+                self.add(suite, "hyprctl configerrors", "PASS", "Zero Hyprland config errors")
+            else:
+                first = (cleaned or err).splitlines()[0] if (cleaned or err) else f"exit {rc}"
+                self.add(suite, "hyprctl configerrors", "FAIL", first, fix="Inspect ~/.config/hypr/*.lua and run hyprctl reload")
+        else:
+            self.add(suite, "hyprctl configerrors", "FAIL", "HYPRLAND_INSTANCE_SIGNATURE not set")
+
+        # 2. qs -c reticle running
+        procs = self._scan_proc_cmdlines()
+        qs_pids: list[int] = []
+        for pid, comm, args in procs:
+            if comm not in ("qs", "quickshell", ".qs-wrapped"):
+                continue
+            if "ipc" in args:
+                continue
+            joined = " ".join(args)
+            if "-c reticle" in joined or "--config reticle" in joined or "-creticle" in joined or "--config=reticle" in joined:
+                qs_pids.append(pid)
+        if len(qs_pids) == 1:
+            self.add(suite, "qs -c reticle process", "PASS", f"Running (PID {qs_pids[0]})")
+        elif len(qs_pids) > 1:
+            self.add(suite, "qs -c reticle process", "WARN", f"Multiple instances running: {qs_pids}", fix="reticle-shell-launch --reload")
+        else:
+            self.add(suite, "qs -c reticle process", "FAIL", "qs -c reticle is not running", fix="reticle-shell-launch")
+
+        # 3. org.freedesktop.Notifications owned by qs
+        if shutil.which("busctl"):
+            rc, out, _ = self.run_cmd(["busctl", "--user", "list", "--no-pager"])
+            notif_line = ""
+            if rc == 0:
+                for ln in out.splitlines():
+                    if ln.startswith("org.freedesktop.Notifications "):
+                        notif_line = ln
+                        break
+            if notif_line and re.search(r"\bqs\b|\bquickshell\b", notif_line):
+                self.add(suite, "org.freedesktop.Notifications", "PASS", "Owned by qs")
+            elif notif_line:
+                self.add(
+                    suite,
+                    "org.freedesktop.Notifications",
+                    "WARN",
+                    f"Owned by another daemon: {notif_line.strip()}",
+                    fix="Disable competing notification daemon (mako/dunst/swaync) and reload Reticle Shell",
+                )
+            else:
+                self.add(suite, "org.freedesktop.Notifications", "FAIL", "No active org.freedesktop.Notifications owner", fix="reticle-shell-launch --reload")
+        else:
+            self.add(suite, "org.freedesktop.Notifications", "SKIP", "busctl not installed")
+
+        # 4. No duplicate reticle_* daemons (graceful SKIP when stylus/touch hardware absent)
+        daemon_names = [
+            "reticle_tablet_daemon.py",
+            "reticle_touch_daemon.py",
+            "reticle_stylus_daemon.py",
+            "reticle_osk_focus_daemon.py",
+        ]
+        counts: dict[str, int] = {name: 0 for name in daemon_names}
+        for _, _, args in procs:
+            cmd_str = " ".join(args)
+            for name in daemon_names:
+                if name in cmd_str:
+                    counts[name] += 1
+        dupes = [f"{k} (x{v})" for k, v in counts.items() if v > 1]
+        if dupes:
+            self.add(
+                suite,
+                "Reticle background daemons",
+                "FAIL",
+                f"Duplicate daemon(s): {', '.join(dupes)}",
+                fix="reticle-shell-launch --reload",
+            )
+        else:
+            active_list = [k.replace("reticle_", "").replace("_daemon.py", "") for k, v in counts.items() if v == 1]
+            has_touch, has_stylus = self._has_touch_or_stylus_hardware()
+            if active_list:
+                self.add(suite, "Reticle background daemons", "PASS", f"Singletons healthy: {', '.join(active_list)}")
+            elif not has_touch and not has_stylus:
+                self.add(suite, "Reticle background daemons", "SKIP", "No touch/stylus hardware detected; zero duplicates")
+            else:
+                self.add(
+                    suite,
+                    "Reticle background daemons",
+                    "WARN",
+                    "No reticle_* daemons running despite touch/stylus hardware",
+                    fix="reticle-shell-launch --reload",
+                )
+
+        # 5. Newest Quickshell log tail clean of fatal QML / Lua dispatch errors
+        runtime_dir = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+        log_candidates: list[Path] = []
+        qs_rt = runtime_dir / "quickshell" / "by-id"
+        if qs_rt.is_dir():
+            log_candidates.extend(qs_rt.glob("*/log.log"))
+        if log_candidates:
+            newest_log = max(log_candidates, key=lambda p: p.stat().st_mtime)
+            try:
+                lines = newest_log.read_text(encoding="utf-8", errors="replace").splitlines()[-80:]
+            except OSError:
+                lines = []
+            fatal_pat = re.compile(
+                r"Cannot assign to read-only property|Failed to load root|SyntaxError:|ReferenceError:|Lua dispatch error|FATAL",
+                re.IGNORECASE,
+            )
+            fatal_hits = [ln.strip() for ln in lines if fatal_pat.search(ln)]
+            if not fatal_hits:
+                self.add(suite, "Quickshell log health", "PASS", f"Clean tail ({newest_log.parent.name}/log.log)")
+            else:
+                self.add(
+                    suite,
+                    "Quickshell log health",
+                    "WARN",
+                    f"{len(fatal_hits)} error line(s) in {newest_log.parent.name}/log.log: {fatal_hits[-1][:110]}",
+                    fix=f"Inspect {newest_log}",
+                )
+        else:
+            self.add(suite, "Quickshell log health", "SKIP", "No Quickshell runtime log file found yet")
+
+        # 6. .first-login-pending cleared
+        first_login_flag = self.home / ".config" / "reticle" / ".first-login-pending"
+        if not first_login_flag.exists():
+            self.add(suite, "First-login bootstrap state", "PASS", ".first-login-pending cleared")
+        else:
+            self.add(
+                suite,
+                "First-login bootstrap state",
+                "WARN",
+                f"{first_login_flag} still present",
+                fix="Run reticle-shell-launch or remove ~/.config/reticle/.first-login-pending after running theme_apply.py",
+            )
+
+    def run_all(self) -> int:
+        self.check_packages_and_toolchain()
+        self.check_system_services_and_greeter()
+        self.check_input_and_hardware()
+        self.check_manifest_syntax_and_ownership()
+        self.check_theme_engine()
+        self.check_live_session()
+        fails = sum(1 for r in self.results if r.status == "FAIL")
+        return 0 if fails == 0 else 1
+
+    def format_text(self) -> str:
+        use_color = sys.stdout.isatty()
+        colors = {
+            "PASS": "\033[32m" if use_color else "",
+            "WARN": "\033[33m" if use_color else "",
+            "FAIL": "\033[31m" if use_color else "",
+            "SKIP": "\033[36m" if use_color else "",
+        }
+        bold = "\033[1m" if use_color else ""
+        dim = "\033[2m" if use_color else ""
+        reset = "\033[0m" if use_color else ""
+
+        lines: list[str] = [
+            f"{bold}Reticle Shell Doctor{reset} {dim}(mode: --{self.mode}, user: {self.user}){reset}",
+        ]
+
+        current_suite = ""
+        for r in self.results:
+            if r.suite != current_suite:
+                current_suite = r.suite
+                lines.append(f"\n{bold}== {current_suite} =={reset}")
+            tag = f"{colors[r.status]}[{r.status}]{reset}"
+            lines.append(f"  {tag} {r.name}: {r.detail}")
+            if r.status in ("WARN", "FAIL") and r.fix:
+                lines.append(f"         {dim}Fix: {r.fix}{reset}")
+
+        counts = {k: sum(1 for r in self.results if r.status == k) for k in ("PASS", "WARN", "FAIL", "SKIP")}
+        lines.append(
+            f"\n{bold}Summary:{reset} "
+            f"{counts['PASS']} PASS | {counts['WARN']} WARN | {counts['FAIL']} FAIL | {counts['SKIP']} SKIP"
+        )
+
+        # Compact FEEDBACK BLOCK listing ONLY [FAIL] and [WARN] lines
+        issues = [r for r in self.results if r.status in ("FAIL", "WARN")]
+        lines.append("\n--- RETICLE DOCTOR FEEDBACK BLOCK ---")
+        lines.append(f"mode={self.mode} pass={counts['PASS']} warn={counts['WARN']} fail={counts['FAIL']} skip={counts['SKIP']}")
+        if not issues:
+            lines.append("ALL CLEAR (0 FAIL, 0 WARN)")
+        else:
+            for r in issues:
+                fix_part = f" | fix: {r.fix}" if r.fix else ""
+                lines.append(f"[{r.status}] {r.suite} :: {r.name} -> {r.detail}{fix_part}")
+        lines.append("--- END FEEDBACK BLOCK ---")
+
+        return "\n".join(lines)
+
+    def format_json(self) -> str:
+        counts = {k: sum(1 for r in self.results if r.status == k) for k in ("PASS", "WARN", "FAIL", "SKIP")}
+        payload = {
+            "mode": self.mode,
+            "user": self.user,
+            "summary": counts,
+            "ok": counts["FAIL"] == 0,
+            "checks": [asdict(r) for r in self.results],
+        }
+        return json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="reticle-doctor",
+        description="Reticle Shell post-install and live session self-check diagnostics.",
+    )
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument(
+        "--post-install",
+        action="store_true",
+        help="Run TTY-safe post-install checks (marks graphical session checks as SKIP).",
+    )
+    mode_group.add_argument(
+        "--live",
+        action="store_true",
+        help="Run full live Hyprland + Quickshell session checks.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Output compact JSON instead of human-readable report.",
+    )
+    args = parser.parse_args(argv)
+
+    if args.live:
+        mode = "live"
+    elif args.post_install:
+        mode = "post-install"
+    else:
+        mode = (
+            "live"
+            if (os.environ.get("WAYLAND_DISPLAY") and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"))
+            else "post-install"
+        )
+
+    doc = Doctor(mode=mode)
+    rc = doc.run_all()
+    if args.json:
+        print(doc.format_json())
+    else:
+        print(doc.format_text())
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1195,11 +1195,16 @@ def apply_gtk_and_portal(tokens: dict[str, Any], is_light: bool) -> dict[str, An
 
     scheme = "prefer-light" if is_light else "prefer-dark"
     gsettings_ok = False
+    gsettings_deferred = False
     if shutil.which("gsettings"):
-        rc1, _, _ = run_cmd(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", scheme], timeout=3.0)
-        run_cmd(["gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", gtk_theme], timeout=3.0)
-        run_cmd(["gsettings", "set", "org.gnome.desktop.interface", "icon-theme", icon_theme], timeout=3.0)
-        gsettings_ok = rc1 == 0
+        if os.environ.get("DBUS_SESSION_BUS_ADDRESS", "").strip():
+            rc1, _, _ = run_cmd(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", scheme], timeout=3.0)
+            run_cmd(["gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", gtk_theme], timeout=3.0)
+            run_cmd(["gsettings", "set", "org.gnome.desktop.interface", "icon-theme", icon_theme], timeout=3.0)
+            gsettings_ok = rc1 == 0
+        else:
+            gsettings_deferred = True
+            sys.stderr.write("INFO  theme_apply: gsettings deferred to first graphical login (no DBUS_SESSION_BUS_ADDRESS)\n")
 
     return {
         "files": written,
@@ -1207,6 +1212,7 @@ def apply_gtk_and_portal(tokens: dict[str, Any], is_light: bool) -> dict[str, An
         "gtkTheme": gtk_theme,
         "iconTheme": icon_theme,
         "gsettingsApplied": gsettings_ok,
+        "gsettingsDeferred": gsettings_deferred,
     }
 
 
@@ -1263,38 +1269,45 @@ def apply_hyprland_accents(tokens: dict[str, Any], is_light: bool) -> dict[str, 
     atomic_write_text(conf_path, conf_content)
 
     live_ok = False
+    live_deferred = False
     live_detail = ""
-    if shutil.which("hyprctl") and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
-        is_lua = (cfg_dir / "hyprland.lua").is_file()
-        if is_lua:
-            lua_expr = (
-                "hl.config({ general = { col = { "
-                f'active_border = {{ colors = {{ "rgba({active_hex}ff)", "rgba({accent_hex}ff)" }}, angle = 45 }}, '
-                f'inactive_border = "rgba({inactive_hex}{inactive_alpha})" '
-                "} } })"
-            )
-            rc, out, err = run_cmd(["hyprctl", "--batch", f"eval {lua_expr}"], timeout=3.0)
-            low = (out + " " + err).lower()
-            live_ok = rc == 0 and "error" not in low and "unknown request" not in low
-            live_detail = out or err
-        if not live_ok:
-            rc2, out2, err2 = run_cmd(
-                [
-                    "hyprctl",
-                    "--batch",
-                    f"keyword general:col.active_border rgb({active_hex}) rgb({accent_hex}) 45deg ; "
-                    f"keyword general:col.inactive_border rgba({inactive_hex}{inactive_alpha})",
-                ],
-                timeout=3.0,
-            )
-            low2 = (out2 + " " + err2).lower()
-            live_ok = rc2 == 0 and "error" not in low2 and "unknown request" not in low2
-            live_detail = out2 or err2
+    if shutil.which("hyprctl"):
+        if os.environ.get("WAYLAND_DISPLAY", "").strip() and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "").strip():
+            is_lua = (cfg_dir / "hyprland.lua").is_file()
+            if is_lua:
+                lua_expr = (
+                    "hl.config({ general = { col = { "
+                    f'active_border = {{ colors = {{ "rgba({active_hex}ff)", "rgba({accent_hex}ff)" }}, angle = 45 }}, '
+                    f'inactive_border = "rgba({inactive_hex}{inactive_alpha})" '
+                    "} } })"
+                )
+                rc, out, err = run_cmd(["hyprctl", "--batch", f"eval {lua_expr}"], timeout=3.0)
+                low = (out + " " + err).lower()
+                live_ok = rc == 0 and "error" not in low and "unknown request" not in low
+                live_detail = out or err
+            if not live_ok:
+                rc2, out2, err2 = run_cmd(
+                    [
+                        "hyprctl",
+                        "--batch",
+                        f"keyword general:col.active_border rgb({active_hex}) rgb({accent_hex}) 45deg ; "
+                        f"keyword general:col.inactive_border rgba({inactive_hex}{inactive_alpha})",
+                    ],
+                    timeout=3.0,
+                )
+                low2 = (out2 + " " + err2).lower()
+                live_ok = rc2 == 0 and "error" not in low2 and "unknown request" not in low2
+                live_detail = out2 or err2
+        else:
+            live_deferred = True
+            live_detail = "deferred to first graphical login"
+            sys.stderr.write("INFO  theme_apply: hyprctl live border sync deferred to first graphical login\n")
 
     return {
         "colorsLuaPath": str(colors_lua_path),
         "confPath": str(conf_path),
         "liveApplied": live_ok,
+        "liveDeferred": live_deferred,
         "detail": live_detail,
     }
 
