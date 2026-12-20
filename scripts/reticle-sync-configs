@@ -216,25 +216,26 @@ def purge_legacy_from_lua(text: str, tokens: list[str]) -> tuple[str, int]:
         stripped = line.lstrip()
         code_part = _strip_lua_comment(line)
 
-        # Case 1: Active multi-line hl.layer_rule({ ... }) or hl.window_rule({ ... })
-        if not stripped.startswith("--") and re.match(r"^\s*hl\.(layer_rule|window_rule)\s*\(\s*\{", code_part):
+        # Case 1: Active multi-line hl.<call>( ... ) spanning multiple lines
+        if not stripped.startswith("--") and re.match(r"^\s*hl\.[A-Za-z0-9_.]+\s*\(", code_part):
             depth = code_part.count("(") - code_part.count(")")
-            block = [line]
-            j = i + 1
-            while depth > 0 and j < n:
-                nxt = lines[j]
-                block.append(nxt)
-                nxt_code = _strip_lua_comment(nxt)
-                depth += nxt_code.count("(") - nxt_code.count(")")
-                j += 1
-            block_text = "".join(block)
-            if pat.search(block_text):
-                changes += 1
+            if depth > 0:
+                block = [line]
+                j = i + 1
+                while depth > 0 and j < n:
+                    nxt = lines[j]
+                    block.append(nxt)
+                    nxt_code = _strip_lua_comment(nxt)
+                    depth += nxt_code.count("(") - nxt_code.count(")")
+                    j += 1
+                block_text = "".join(block)
+                if pat.search(block_text):
+                    changes += 1
+                    i = j
+                    continue
+                out.extend(block)
                 i = j
                 continue
-            out.extend(block)
-            i = j
-            continue
 
         # Case 2: Previously commented-out multi-line legacy block:
         #   -- [reticle-disabled:noctalia] ...
@@ -289,17 +290,18 @@ def purge_legacy_from_conf(text: str, tokens: list[str]) -> tuple[str, int]:
 def iter_hypr_config_files(hypr_dir: Path, pre_backup_dir: Path) -> list[Path]:
     if not hypr_dir.is_dir():
         return []
+    skip_dirs = {pre_backup_dir.resolve(), (hypr_dir / "backup-pre-reticle").resolve()}
     result: list[Path] = []
     for path in sorted(hypr_dir.rglob("*")):
         if not path.is_file():
             continue
         if path.suffix not in {".lua", ".conf"}:
             continue
-        try:
-            path.resolve().relative_to(pre_backup_dir.resolve())
+        if "backup-pre-reticle" in path.parts:
             continue
-        except ValueError:
-            pass
+        resolved = path.resolve()
+        if any(resolved == sd or sd in resolved.parents for sd in skip_dirs):
+            continue
         result.append(path)
     return result
 
@@ -363,12 +365,12 @@ def purge_legacy_environment(
                             )
                             msgs.append(f"PURGE disabled/stopped systemd user unit: {unit}")
 
-    # 2. Relocate legacy ~/.config/hypr/backup-pre-reticle out of ~/.config/hypr/
+    # 2. Relocate legacy ~/.config/hypr/backup-pre-reticle only if backup_dir points elsewhere
     hypr_cfg = manifest.get("hyprland", {})
     hypr_dir = expand_path(hypr_cfg.get("config_dir", "~/.config/hypr"))
     old_hypr_backup = hypr_dir / "backup-pre-reticle"
     new_hypr_backup = expand_path(
-        hypr_cfg.get("backup_dir", "~/.config/reticle/backups/pre-reticle-hypr")
+        hypr_cfg.get("backup_dir", "~/.config/hypr/backup-pre-reticle")
     )
     if old_hypr_backup.exists() and old_hypr_backup.resolve() != new_hypr_backup.resolve():
         found = True
@@ -581,10 +583,14 @@ def check_or_apply_hyprland_hooks(
     hypr_cfg = manifest.get("hyprland", {})
     hypr_dir = expand_path(hypr_cfg.get("config_dir", "~/.config/hypr"))
     pre_backup_dir = expand_path(
-        hypr_cfg.get("backup_dir", "~/.config/reticle/backups/pre-reticle-hypr")
+        hypr_cfg.get("backup_dir", "~/.config/hypr/backup-pre-reticle")
     )
     entrypoint = expand_path(hypr_cfg.get("entrypoint", "~/.config/hypr/hyprland.lua"))
+    # Unconditionally scrub both noctalia and noctCall across hyprland.lua & config/*.lua
     legacy_tokens = list(manifest.get("strip_legacy", []))
+    for mandatory_tok in ("noctalia", "noctCall"):
+        if not any(t.lower() == mandatory_tok.lower() for t in legacy_tokens):
+            legacy_tokens.append(mandatory_tok)
 
     issues = False
     hypr_modified = False

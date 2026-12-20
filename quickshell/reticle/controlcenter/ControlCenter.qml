@@ -376,7 +376,7 @@ PanelWindow {
                                 radius: 10
                                 color: ccWindow.activeCount > 0
                                     ? Theme.accentSurface(Theme.telemetry, 0.18)
-                                    : Qt.rgba(1, 1, 1, 0.08)
+                                    : (Theme.isLight ? Qt.rgba(0, 0, 0, 0.07) : Qt.rgba(1, 1, 1, 0.08))
                                 antialiasing: true
 
                                 Text {
@@ -400,7 +400,9 @@ PanelWindow {
                             implicitWidth: 210
                             implicitHeight: 28
                             radius: 14
-                            color: searchInput.activeFocus ? Qt.rgba(1, 1, 1, 0.11) : Theme.tileOffBg
+                            color: searchInput.activeFocus
+                                ? (Theme.isLight ? Qt.rgba(0, 0, 0, 0.10) : Qt.rgba(1, 1, 1, 0.11))
+                                : Theme.tileOffBg
                             border.width: 1
                             border.color: searchInput.activeFocus
                                 ? Theme.accentSurface(Theme.telemetry, 0.62)
@@ -420,6 +422,7 @@ PanelWindow {
                                 spacing: 6
 
                                 IconGlyph {
+                                    Layout.alignment: Qt.AlignVCenter
                                     glyph: "\uf002"
                                     color: searchInput.activeFocus ? Theme.telemetry : Theme.textMuted
                                     size: Theme.fontXs
@@ -459,6 +462,7 @@ PanelWindow {
                                 }
 
                                 IconGlyph {
+                                    Layout.alignment: Qt.AlignVCenter
                                     visible: searchInput.text.length > 0
                                     glyph: "\uf00d"
                                     color: clearArea.containsMouse ? Theme.textPrimary : Theme.textMuted
@@ -517,8 +521,10 @@ PanelWindow {
                                     height: 26
                                     radius: 13
                                     color: selected
-                                        ? Qt.rgba(1, 1, 1, 0.18)
-                                        : (tabArea.containsMouse ? Qt.rgba(1, 1, 1, 0.11) : Qt.rgba(1, 1, 1, 0.06))
+                                        ? (Theme.isLight ? Qt.rgba(0, 0, 0, 0.14) : Qt.rgba(1, 1, 1, 0.18))
+                                        : (tabArea.containsMouse
+                                            ? (Theme.isLight ? Qt.rgba(0, 0, 0, 0.09) : Qt.rgba(1, 1, 1, 0.11))
+                                            : (Theme.isLight ? Qt.rgba(0, 0, 0, 0.05) : Qt.rgba(1, 1, 1, 0.06)))
                                     antialiasing: true
 
                                     Behavior on color {
@@ -534,7 +540,7 @@ PanelWindow {
                                         text: modelData
                                         color: selected
                                             ? Theme.textPrimary
-                                            : (tabArea.containsMouse ? Qt.rgba(1, 1, 1, 0.82) : Theme.textMuted)
+                                            : (tabArea.containsMouse ? Theme.textPrimary : Theme.textMuted)
                                         font.family: Theme.fontFamily
                                         font.pixelSize: Theme.fontXs
                                         font.weight: selected ? Font.DemiBold : Font.Medium

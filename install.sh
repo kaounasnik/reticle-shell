@@ -295,7 +295,7 @@ CORE_PACKAGES=(
     xdg-desktop-portal-hyprland xdg-desktop-portal-gtk
     # Wallpaper, Theme, Qt & Fonts
     awww imagemagick matugen adw-gtk-theme breeze-icons qt6ct bibata-cursor-theme
-    ttf-jetbrains-mono-nerd noto-fonts noto-fonts-emoji fontconfig
+    ttf-jetbrains-mono-nerd ttf-nerd-fonts-symbols noto-fonts noto-fonts-emoji fontconfig
     # Media & Recording
     ffmpeg qt6-multimedia qt6-multimedia-ffmpeg wf-recorder playerctl cava
     # Screenshots, Clipboard, OCR & Tools
@@ -361,6 +361,10 @@ else
         info "Installing ${#AVAILABLE_PKGS[@]} official sync packages via pacman -S --needed --noconfirm..."
         run_root pacman -S --needed --noconfirm "${AVAILABLE_PKGS[@]}"
         ok "Official sync packages installed (${#AVAILABLE_PKGS[@]} packages)."
+        if command -v fc-cache >/dev/null 2>&1; then
+            info "Refreshing fontconfig cache (fc-cache -f)..."
+            run_user fc-cache -f || true
+        fi
     fi
 
     if [[ "$NEED_QUICKSHELL_AUR" -eq 1 ]]; then
@@ -555,10 +559,10 @@ ok "Installed /etc/pacman.d/hooks/99-reticle-sync.hook and /usr/local/bin/reticl
 # =============================================================================
 step_hdr "8/8" "Running reticle-doctor verification"
 
+# Always run --post-install at the end of install.sh (even if WAYLAND_DISPLAY /
+# HYPRLAND_INSTANCE_SIGNATURE are set from the pre-reboot desktop), since
+# Reticle Shell & Reticle Greeter take over cleanly after reboot.
 DOCTOR_MODE="--post-install"
-if [[ -n "${WAYLAND_DISPLAY:-}" && -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
-    DOCTOR_MODE="--live"
-fi
 
 if [[ "$NO_DOCTOR" -eq 1 ]]; then
     info "Skipped reticle-doctor (--no-doctor)."
@@ -580,7 +584,6 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
     printf '%sReticle Shell dry-run complete — zero changes were made.%s\n' "$C_GREEN" "$C_RESET"
 else
     printf '%sReticle Shell installation complete!%s\n' "$C_GREEN" "$C_RESET"
-    printf 'Next step: %sreboot%s into Reticle Greeter -> Hyprland.\n' "$C_BOLD" "$C_RESET"
-    printf 'After logging in, run %sreticle-doctor --live%s to verify the full session.\n' "$C_CYAN" "$C_RESET"
+    printf 'Next step: %sreboot%s into Reticle Greeter -> Hyprland, then run %sreticle-doctor --live%s afterward.\n' "$C_BOLD" "$C_RESET" "$C_CYAN" "$C_RESET"
 fi
 printf '%s============================================================%s\n' "$C_BOLD" "$C_RESET"

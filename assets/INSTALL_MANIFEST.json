@@ -4,12 +4,13 @@
   "backup_dir": "~/.config/reticle/backups",
   "state_file": "~/.local/state/reticle/sync-manifest-state.json",
   "strip_legacy": [
-    "noctalia"
+    "noctalia",
+    "noctCall"
   ],
   "hyprland": {
     "config_dir": "~/.config/hypr",
     "entrypoint": "~/.config/hypr/hyprland.lua",
-    "backup_dir": "~/.config/reticle/backups/pre-reticle-hypr",
+    "backup_dir": "~/.config/hypr/backup-pre-reticle",
     "deduplicate_reticle_layer_rules": true,
     "ensure_requires": [
       {

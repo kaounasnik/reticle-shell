@@ -135,8 +135,10 @@ Item {
                             if (tileArea.pressed) return Qt.darker(tile.accentColor, 1.08);
                             return tileArea.containsMouse ? Qt.lighter(tile.accentColor, 1.06) : tile.accentColor;
                         }
-                        if (tileArea.pressed) return Qt.rgba(1, 1, 1, 0.14);
-                        return tileArea.containsMouse ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(1, 1, 1, 0.10);
+                        if (tileArea.pressed) return Theme.isLight ? Qt.rgba(0, 0, 0, 0.13) : Qt.rgba(1, 1, 1, 0.14);
+                        return tileArea.containsMouse
+                            ? (Theme.isLight ? Qt.rgba(0, 0, 0, 0.16) : Qt.rgba(1, 1, 1, 0.18))
+                            : (Theme.isLight ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(1, 1, 1, 0.10));
                     }
                     return Theme.bgPill;
                 }
@@ -156,7 +158,9 @@ Item {
                     if (tile.isActionTile && tileArea.containsMouse) {
                         return Theme.accentSurface(tile.accentColor, 0.55);
                     }
-                    return tileArea.containsMouse ? Qt.rgba(1, 1, 1, 0.28) : Theme.borderHairline;
+                    return tileArea.containsMouse
+                        ? (Theme.isLight ? Qt.rgba(0, 0, 0, 0.24) : Qt.rgba(1, 1, 1, 0.28))
+                        : Theme.borderHairline;
                 }
                 antialiasing: true
                 transformOrigin: Item.Center
@@ -280,7 +284,7 @@ Item {
                     strokeWidth: 2.0
                     iconColor: tile.isActive
                         ? "#FFFFFF"
-                        : (tileArea.containsMouse ? Theme.textPrimary : Qt.rgba(1, 1, 1, 0.72))
+                        : (tileArea.containsMouse ? Theme.textPrimary : (Theme.isLight ? Qt.rgba(0.09, 0.09, 0.11, 0.72) : Qt.rgba(1, 1, 1, 0.72)))
 
                     Behavior on iconColor {
                         ColorAnimation {
@@ -302,7 +306,7 @@ Item {
 
                     property color glyphColor: tile.isActive
                         ? "#FFFFFF"
-                        : (tileArea.containsMouse ? Theme.textPrimary : Qt.rgba(1, 1, 1, 0.72))
+                        : (tileArea.containsMouse ? Theme.textPrimary : (Theme.isLight ? Qt.rgba(0.09, 0.09, 0.11, 0.72) : Qt.rgba(1, 1, 1, 0.72)))
 
                     Behavior on glyphColor {
                         ColorAnimation { duration: Theme.scaledDuration(140); easing.type: Easing.OutCubic }
@@ -390,7 +394,7 @@ Item {
 
                     property color glyphColor: tile.isActive
                         ? "#FFFFFF"
-                        : (tileArea.containsMouse ? Theme.textPrimary : Qt.rgba(1, 1, 1, 0.72))
+                        : (tileArea.containsMouse ? Theme.textPrimary : (Theme.isLight ? Qt.rgba(0.09, 0.09, 0.11, 0.72) : Qt.rgba(1, 1, 1, 0.72)))
 
                     Behavior on glyphColor {
                         ColorAnimation { duration: Theme.scaledDuration(140); easing.type: Easing.OutCubic }
@@ -1322,7 +1326,9 @@ Item {
                     color: {
                         if (tile.isToggleTile) {
                             if (tile.isActive) return "#FFFFFF";
-                            return tileArea.containsMouse ? Theme.textPrimary : Qt.rgba(1, 1, 1, 0.72);
+                            return tileArea.containsMouse
+                                ? Theme.textPrimary
+                                : (Theme.isLight ? Qt.rgba(0.09, 0.09, 0.11, 0.72) : Qt.rgba(1, 1, 1, 0.72));
                         }
                         if (tile.isActive) return tile.accentColor;
                         if (tile.isActionTile && tileArea.containsMouse) return tile.accentColor;

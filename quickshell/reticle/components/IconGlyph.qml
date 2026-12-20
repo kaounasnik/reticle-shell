@@ -9,7 +9,7 @@ Text {
 
     text: glyph
     color: Theme.textPrimary
-    font.family: Theme.fontFamily
+    font.family: Theme.iconFontFamily
     font.pixelSize: size
     horizontalAlignment: Text.AlignHCenter
     verticalAlignment: Text.AlignVCenter

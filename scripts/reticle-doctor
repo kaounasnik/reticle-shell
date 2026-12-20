@@ -249,23 +249,35 @@ class Doctor:
                 fix="sudo pacman -S --needed bibata-cursor-theme",
             )
 
-        # JetBrainsMono Nerd Font (or installed Nerd Font fallback)
+        # JetBrainsMono Nerd Font Propo / Symbols Nerd Font (proportional icon glyphs)
         if shutil.which("fc-list"):
             rc, out, _ = self.run_cmd(["fc-list", ":", "family"])
             families = {line.strip() for line in out.splitlines() if line.strip()} if rc == 0 else set()
+            jb_propo = [f for f in families if "jetbrainsmono" in f.lower() and "propo" in f.lower()]
+            sym_nerd = [f for f in families if "symbols nerd font" in f.lower() and "mono" not in f.lower()]
             jb = [f for f in families if "jetbrainsmono" in f.lower() and "nerd" in f.lower()]
             any_nerd = sorted(f for f in families if "nerd font" in f.lower())
-            if jb:
-                self.add(suite, "Nerd Font", "PASS", sorted(jb)[0])
-            elif any_nerd:
-                self.add(suite, "Nerd Font", "PASS", f"Fallback Nerd Font installed ({any_nerd[0]})")
+            if jb_propo:
+                extra = f" + {sorted(sym_nerd)[0]}" if sym_nerd else ""
+                self.add(suite, "Nerd Font", "PASS", f"{sorted(jb_propo)[0]}{extra}")
+            elif sym_nerd:
+                self.add(suite, "Nerd Font", "PASS", sorted(sym_nerd)[0])
+            elif jb or any_nerd:
+                found = sorted(jb)[0] if jb else any_nerd[0]
+                self.add(
+                    suite,
+                    "Nerd Font",
+                    "WARN",
+                    f"Only monospace Nerd Font found ({found}); proportional icon font recommended",
+                    fix="sudo pacman -S --needed ttf-jetbrains-mono-nerd ttf-nerd-fonts-symbols && fc-cache -f",
+                )
             else:
                 self.add(
                     suite,
                     "Nerd Font",
                     "WARN",
                     "No Nerd Font detected via fc-list",
-                    fix="sudo pacman -S --needed ttf-jetbrains-mono-nerd && fc-cache -f",
+                    fix="sudo pacman -S --needed ttf-jetbrains-mono-nerd ttf-nerd-fonts-symbols && fc-cache -f",
                 )
         else:
             self.add(suite, "Nerd Font", "WARN", "fc-list not found", fix="sudo pacman -S --needed fontconfig")
@@ -595,9 +607,9 @@ class Doctor:
                 fix=f"sudo chown -R {self.user}:{self.user} ~/.config/reticle ~/.config/hypr",
             )
 
-        # luac -p on every ~/.config/hypr/*.lua
+        # luac -p on every ~/.config/hypr/*.lua and ~/.config/hypr/config/*.lua (excluding backups)
         hypr_dir = self.home / ".config" / "hypr"
-        lua_files = sorted(hypr_dir.glob("*.lua")) if hypr_dir.is_dir() else []
+        lua_files = self._iter_hypr_lua_files(hypr_dir)
         if not shutil.which("luac"):
             self.add(suite, "Hyprland Lua syntax (luac -p)", "WARN", "luac not installed", fix="sudo pacman -S --needed lua")
         elif not lua_files:
@@ -607,11 +619,33 @@ class Doctor:
             for lf in lua_files:
                 rc, _, err = self.run_cmd(["luac", "-p", str(lf)])
                 if rc != 0:
-                    lua_errs.append(f"{lf.name}: {err.splitlines()[0] if err else 'syntax error'}")
+                    rel = lf.relative_to(hypr_dir).as_posix()
+                    lua_errs.append(f"{rel}: {err.splitlines()[0] if err else 'syntax error'}")
             if not lua_errs:
-                self.add(suite, "Hyprland Lua syntax (luac -p)", "PASS", f"All {len(lua_files)} ~/.config/hypr/*.lua files valid")
+                self.add(suite, "Hyprland Lua syntax (luac -p)", "PASS", f"All {len(lua_files)} Hyprland Lua files valid")
             else:
                 self.add(suite, "Hyprland Lua syntax (luac -p)", "FAIL", "; ".join(lua_errs[:3]))
+
+        # Zero leftover Noctalia / noctCall references across ~/.config/hypr/*.lua & config/*.lua
+        noct_pat = re.compile(r"noctCall|noctalia", re.IGNORECASE)
+        noct_hits: list[str] = []
+        for lf in lua_files:
+            txt = lf.read_text(encoding="utf-8", errors="replace")
+            for idx, line in enumerate(txt.splitlines(), 1):
+                if noct_pat.search(line):
+                    rel = lf.relative_to(hypr_dir).as_posix()
+                    noct_hits.append(f"{rel}:{idx}")
+                    break
+        if not noct_hits:
+            self.add(suite, "Zero legacy Noctalia/noctCall refs", "PASS", f"All {len(lua_files)} Hyprland Lua files clean")
+        else:
+            self.add(
+                suite,
+                "Zero legacy Noctalia/noctCall refs",
+                "FAIL",
+                f"Found noctCall/noctalia in: {', '.join(noct_hits[:5])}",
+                fix="./scripts/reticle-sync-configs --install",
+            )
 
         # python3 py_compile on every quickshell/reticle/scripts/*.py (using temp cfile so repo stays clean)
         scripts_dir = REPO_ROOT / "quickshell" / "reticle" / "scripts"
@@ -651,7 +685,7 @@ class Doctor:
         allowed_users = {self.user, "user"}
         live_files_to_scan: list[Path] = []
         if hypr_dir.is_dir():
-            live_files_to_scan.extend(sorted(hypr_dir.glob("*.lua")))
+            live_files_to_scan.extend(lua_files)
         live_files_to_scan.extend([
             self.home / ".config" / "qt6ct" / "qt6ct.conf",
             self.home / ".config" / "reticle" / "settings.json",
@@ -779,6 +813,80 @@ class Doctor:
             pass
         return has_touch, has_stylus
 
+    @staticmethod
+    def _iter_hypr_lua_files(hypr_dir: Path) -> list[Path]:
+        """Return all active *.lua files under ~/.config/hypr/ (including config/*.lua), skipping backups."""
+        if not hypr_dir.is_dir():
+            return []
+        files: list[Path] = []
+        for lf in sorted(hypr_dir.rglob("*.lua")):
+            if not lf.is_file():
+                continue
+            if "backup-pre-reticle" in lf.parts:
+                continue
+            files.append(lf)
+        return files
+
+    def _check_hyprland_lua_runtime(self, hypr_dir: Path) -> list[str]:
+        """Dry-evaluate ~/.config/hypr/hyprland.lua in a read-only Lua VM to catch runtime require errors.
+
+        Hyprland 0.57.2's Lua backend displays Lua require/runtime exceptions in its red top error
+        banner while returning empty output from `hyprctl configerrors`. Evaluating hyprland.lua
+        against a no-op `hl` proxy catches undefined globals (like `noctCall`), broken requires,
+        and runtime errors without mutating the running compositor.
+        """
+        entry = hypr_dir / "hyprland.lua"
+        if not entry.is_file() or not shutil.which("lua"):
+            return []
+        harness = f"""
+local hypr_dir = {json.dumps(str(hypr_dir))}
+package.path = hypr_dir .. "/?.lua;" .. hypr_dir .. "/?/init.lua;" .. package.path
+local errs = {{}}
+local proxy
+local mt = {{
+    __index = function() return proxy end,
+    __call = function() return proxy end,
+    __tostring = function() return "" end,
+    __concat = function(a, b) return tostring(a) .. tostring(b) end,
+}}
+proxy = setmetatable({{}}, mt)
+hl = setmetatable({{
+    get_config = function() return 1.0 end,
+    version = function() return {{ major = 0, minor = 57, patch = 2 }} end,
+}}, mt)
+local orig_require = require
+function require(mod)
+    local ok, res = pcall(orig_require, mod)
+    if not ok then
+        local rel = tostring(mod):gsub("%.", "/") .. ".lua"
+        local fh = io.open(hypr_dir .. "/" .. rel, "r")
+        if fh then
+            fh:close()
+            table.insert(errs, tostring(res))
+        else
+            error(res, 0)
+        end
+        return {{}}
+    end
+    return res
+end
+local ok, err = pcall(dofile, hypr_dir .. "/hyprland.lua")
+if not ok then
+    table.insert(errs, tostring(err))
+end
+if #errs > 0 then
+    for _, e in ipairs(errs) do
+        io.stderr:write(e .. "\\n")
+    end
+    os.exit(1)
+end
+"""
+        rc, _, err = self.run_cmd(["lua", "-e", harness], timeout=5.0)
+        if rc != 0:
+            lines = [ln.strip() for ln in (err or "").splitlines() if ln.strip()]
+            return lines or [f"lua dry-run failed (exit {rc})"]
+        return []
+
     def check_live_session(self) -> None:
         suite = "LIVE SESSION"
 
@@ -794,15 +902,48 @@ class Doctor:
                 self.add(suite, label, "SKIP", "Skipped in --post-install mode (run --live after reboot)")
             return
 
-        # 1. hyprctl configerrors empty
+        # 1. hyprctl configerrors empty + active Hyprland Lua require/runtime verification
         if shutil.which("hyprctl") and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+            config_errs: list[str] = []
             rc, out, err = self.run_cmd(["hyprctl", "configerrors"])
             cleaned = (out or "").strip()
-            if rc == 0 and not cleaned:
-                self.add(suite, "hyprctl configerrors", "PASS", "Zero Hyprland config errors")
+            if rc != 0:
+                config_errs.append((cleaned or err or f"hyprctl configerrors exited {rc}").splitlines()[0])
+            elif cleaned:
+                config_errs.extend(ln.strip() for ln in cleaned.splitlines() if ln.strip())
+
+            # Also inspect JSON form in case Hyprland emits structured errors
+            rc_j, out_j, _ = self.run_cmd(["hyprctl", "-j", "configerrors"])
+            if rc_j == 0 and out_j.strip():
+                try:
+                    parsed = json.loads(out_j)
+                    if isinstance(parsed, list):
+                        for item in parsed:
+                            s = str(item).strip()
+                            if s and s not in config_errs:
+                                config_errs.append(s)
+                    elif isinstance(parsed, str) and parsed.strip() and parsed.strip() not in config_errs:
+                        config_errs.append(parsed.strip())
+                except json.JSONDecodeError:
+                    pass
+
+            # Hyprland 0.57.2 Lua backend may display Lua require errors in the red banner
+            # while leaving `hyprctl configerrors` empty; dry-evaluate hyprland.lua to catch them.
+            lua_rt_errs = self._check_hyprland_lua_runtime(self.home / ".config" / "hypr")
+            for le in lua_rt_errs:
+                if le not in config_errs:
+                    config_errs.append(f"Lua error: {le}")
+
+            if not config_errs:
+                self.add(suite, "hyprctl configerrors", "PASS", "Zero Hyprland config or Lua require errors")
             else:
-                first = (cleaned or err).splitlines()[0] if (cleaned or err) else f"exit {rc}"
-                self.add(suite, "hyprctl configerrors", "FAIL", first, fix="Inspect ~/.config/hypr/*.lua and run hyprctl reload")
+                self.add(
+                    suite,
+                    "hyprctl configerrors",
+                    "FAIL",
+                    config_errs[0],
+                    fix="Run ./scripts/reticle-sync-configs --install && hyprctl reload",
+                )
         else:
             self.add(suite, "hyprctl configerrors", "FAIL", "HYPRLAND_INSTANCE_SIGNATURE not set")
 

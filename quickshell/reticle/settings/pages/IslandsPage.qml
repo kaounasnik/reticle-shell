@@ -356,12 +356,11 @@ Item {
                             anchors.rightMargin: 8
                             spacing: 6
 
-                            Text {
-                                text: "\uf002"
+                            IconGlyph {
+                                Layout.alignment: Qt.AlignVCenter
+                                glyph: "\uf002"
                                 color: Qt.rgba(1, 1, 1, 0.42)
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 11
-                                textFormat: Text.PlainText
+                                size: 11
                             }
 
                             Item {

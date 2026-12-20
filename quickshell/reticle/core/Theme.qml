@@ -260,6 +260,8 @@ Singleton {
     // Typography (live-bound to SettingsService / Settings uiFont & monoFont with built-in fallbacks)
     readonly property string defaultFontFamily: Settings.fontFamily || "JetBrainsMono Nerd Font"
     readonly property string defaultMonoFontFamily: "JetBrainsMono Nerd Font"
+    // Proportional Nerd Font for dead-center PUA iconography (avoids double-width monospace glyph drift)
+    readonly property string iconFontFamily: "JetBrainsMono Nerd Font Propo"
     readonly property string fontFamily: (Settings.uiFont && Settings.uiFont.trim().length > 0)
         ? Settings.uiFont.trim()
         : defaultFontFamily
